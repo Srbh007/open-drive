@@ -10,7 +10,7 @@ import { streamFile } from '@/server/google/media'
 import { log } from '@/server/log'
 
 export const runtime = 'nodejs'
-export const maxDuration = 800
+export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
 const Params = z.object({ slug: z.string().max(40), filename: z.string().max(1024) })

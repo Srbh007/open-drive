@@ -5,7 +5,7 @@ import { loadFileForActor } from '@/server/access'
 import { streamFile } from '@/server/google/media'
 
 export const runtime = 'nodejs'
-export const maxDuration = 800
+export const maxDuration = 300
 
 // `v` (the file's Drive version) and `u` (the signed-in user's id) make the URL unique per file version and per person,
 // so the browser may keep the bytes for a few minutes: an edited file gets a new URL, and another person signing in on

@@ -6,7 +6,7 @@ import { loadPublicFile } from '@/server/services/public-files'
 import { streamFile } from '@/server/google/media'
 
 export const runtime = 'nodejs'
-export const maxDuration = 800
+export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
 const Params = z.object({ token: z.string().max(200), filename: z.string().max(1024) })

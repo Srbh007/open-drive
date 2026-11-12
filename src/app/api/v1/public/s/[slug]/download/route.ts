@@ -8,7 +8,7 @@ import { clientIp, requireUnlocked } from '@/server/link-access'
 import { streamFile } from '@/server/google/media'
 
 export const runtime = 'nodejs'
-export const maxDuration = 800
+export const maxDuration = 300
 
 const Params = z.object({ slug: z.string() })
 const Query = z.object({ download: z.enum(['1', '0']).default('0') })
