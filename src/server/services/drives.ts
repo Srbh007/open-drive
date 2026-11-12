@@ -1,0 +1,151 @@
+// Purpose: connected Drive accounts — list, connect via OAuth, relabel, disconnect, dashboard totals (prd F2, F9).
+import 'server-only'
+import { randomBytes, createHash } from 'node:crypto'
+import { and, desc, eq, inArray } from 'drizzle-orm'
+import { z } from 'zod'
+import { db } from '@/server/db'
+import { driveAccounts, files, syncState } from '@/server/db/schema'
+import { AppError } from '@/server/api/errors'
+import type { UserRow } from '@/server/api/actor'
+import { accessibleDriveIds, userScope, visibleFilesSql } from '@/server/access'
+import { encrypt, decrypt } from '@/server/crypto'
+import { writeAudit } from '@/server/audit'
+import { log } from '@/server/log'
+import { exchangeCode, getDriveAbout, getGoogleProfile, getRootFolderId, revokeToken } from '@/server/google/oauth'
+import { toFileItems } from '@/server/services/items'
+
+export const DRIVE_COLOR_COUNT = 8
+
+export const UpdateDriveSchema = z
+  .object({ label: z.string().trim().min(1).max(80).optional(), color: z.number().int().min(1).max(DRIVE_COLOR_COUNT).optional() })
+  .refine((v) => v.label !== undefined || v.color !== undefined, 'Nothing to update')
+
+const PUBLIC_COLUMNS = {
+  id: driveAccounts.id,
+  email: driveAccounts.email,
+  label: driveAccounts.label,
+  color: driveAccounts.color,
+  status: driveAccounts.status,
+  quotaUsed: driveAccounts.quotaUsed,
+  quotaTotal: driveAccounts.quotaTotal,
+  lastSyncedAt: driveAccounts.lastSyncedAt,
+  syncStatus: syncState.status,
+}
+
+/**
+ * Drives the user can see. `access: 'drive'` = whole Drive; `'folders'` = only granted folders inside it
+ * (prd F24), in which case Drive-wide storage numbers are withheld. `canEdit` is the right at the Drive root.
+ */
+export async function listDrivesForUser(user: UserRow) {
+  const scope = await userScope(user)
+  const ids = await accessibleDriveIds(user)
+  if (ids.length === 0) return []
+  const rows = await db
+    .select(PUBLIC_COLUMNS)
+    .from(driveAccounts)
+    .leftJoin(syncState, eq(syncState.driveAccountId, driveAccounts.id))
+    .where(inArray(driveAccounts.id, ids))
+    .orderBy(driveAccounts.createdAt)
+  return rows.map((drive) => {
+    const whole = scope.all || scope.drives.has(drive.id)
+    return {
+      ...drive,
+      access: whole ? ('drive' as const) : ('folders' as const),
+      quotaUsed: whole ? drive.quotaUsed : 0,
+      quotaTotal: whole ? drive.quotaTotal : null,
+      canEdit: drive.status === 'active' && (scope.all || scope.drives.get(drive.id) === true),
+    }
+  })
+}
+
+export async function updateDrive(id: string, input: z.infer<typeof UpdateDriveSchema>) {
+  const rows = await db
+    .update(driveAccounts)
+    .set({ ...(input.label ? { label: input.label } : {}), ...(input.color ? { color: `drive-${input.color}` } : {}) })
+    .where(eq(driveAccounts.id, id))
+    .returning({ id: driveAccounts.id })
+  if (rows.length === 0) throw new AppError('NOT_FOUND', 'Drive not found')
+  return { id }
+}
+
+/** Revokes the token at Google (best effort) and drops the Drive with its whole index. */
+export async function disconnectDrive(id: string, actorId: string) {
+  const [account] = await db.select().from(driveAccounts).where(eq(driveAccounts.id, id)).limit(1)
+  if (!account) throw new AppError('NOT_FOUND', 'Drive not found')
+  try {
+    await revokeToken(decrypt(account.refreshTokenEnc))
+  } catch (err) {
+    log.warn('Token revoke failed during disconnect', { driveId: id, err: String(err) })
+  }
+  await db.delete(driveAccounts).where(eq(driveAccounts.id, id))
+  await writeAudit('drive.disconnect', id, actorId)
+  return { id }
+}
+
+/** PKCE pair + state for the consent redirect; the caller stores both in httpOnly cookies. */
+export function newConnectChallenge() {
+  const state = randomBytes(16).toString('hex')
+  const verifier = randomBytes(32).toString('base64url')
+  const challenge = createHash('sha256').update(verifier).digest('base64url')
+  return { state, verifier, challenge }
+}
+
+/** Finishes OAuth: stores the encrypted refresh token and queues the first scan. */
+export async function completeDriveConnect(code: string, verifier: string, actorId: string) {
+  const tokens = await exchangeCode(code, verifier)
+  if (!tokens.refresh_token) throw new AppError('UPSTREAM_ERROR', 'Google did not return offline access')
+  const [profile, about, root] = await Promise.all([
+    getGoogleProfile(tokens.access_token),
+    getDriveAbout(tokens.access_token),
+    getRootFolderId(tokens.access_token),
+  ])
+  const count = (await db.select({ id: driveAccounts.id }).from(driveAccounts)).length
+  const quotaUsed = parseInt(about.storageQuota?.usage || '0', 10)
+  const quotaTotal = about.storageQuota?.limit ? parseInt(about.storageQuota.limit, 10) : null
+  const refreshTokenEnc = encrypt(tokens.refresh_token)
+
+  const [account] = await db
+    .insert(driveAccounts)
+    .values({
+      googleSub: profile.sub,
+      email: profile.email,
+      label: profile.email,
+      color: `drive-${(count % DRIVE_COLOR_COUNT) + 1}`,
+      rootFolderId: root.id,
+      refreshTokenEnc,
+      quotaUsed,
+      quotaTotal,
+      status: 'active',
+      createdBy: actorId,
+    })
+    .onConflictDoUpdate({
+      target: driveAccounts.googleSub,
+      set: { refreshTokenEnc, email: profile.email, quotaUsed, quotaTotal, status: 'active', rootFolderId: root.id },
+    })
+    .returning()
+
+  await db
+    .insert(syncState)
+    .values({ driveAccountId: account.id, status: 'initial' })
+    .onConflictDoUpdate({ target: syncState.driveAccountId, set: { status: 'initial', error: null, scanPageToken: null, pageToken: null } })
+  await writeAudit('drive.connect', account.id, actorId)
+  return account.id
+}
+
+export async function dashboardFor(user: UserRow) {
+  const drives = await listDrivesForUser(user)
+  const ids = drives.map((d) => d.id)
+  const totals = drives.reduce(
+    (acc, d) => ({ used: acc.used + Number(d.quotaUsed), total: acc.total + Number(d.quotaTotal ?? 0) }),
+    { used: 0, total: 0 },
+  )
+  if (ids.length === 0) return { drives, totalStorage: totals, recentFiles: [] }
+  // Recent files only from what this user may see (whole Drives or granted folders).
+  const recent = await db
+    .select()
+    .from(files)
+    .where(and(inArray(files.driveAccountId, ids), visibleFilesSql(await userScope(user)), eq(files.isFolder, false), eq(files.trashed, false)))
+    .orderBy(desc(files.modifiedAt))
+    .limit(12)
+  return { drives, totalStorage: totals, recentFiles: await toFileItems(recent) }
+}

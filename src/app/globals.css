@@ -1,0 +1,145 @@
+/* Purpose: Tailwind entry — imports the design tokens once, maps them to Tailwind names, and defines the
+   global explorer helpers from docs/design.md §2 (.od-toolbar-btn, .od-item, .od-focus, .od-scroll, .od-truncate-2). */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "../styles/tokens.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Tailwind names → design tokens. `inline` makes each utility read the token itself (e.g. bg-muted = surface-2). */
+@theme inline {
+  --color-background: var(--color-bg);
+  --color-foreground: var(--color-text);
+  --color-card: var(--color-surface);
+  --color-card-foreground: var(--color-text);
+  --color-popover: var(--color-surface);
+  --color-popover-foreground: var(--color-text);
+  --color-muted: var(--color-surface-2);
+  --color-muted-foreground: var(--color-muted);
+  --color-accent: var(--color-hover);
+  --color-accent-foreground: var(--color-text);
+  --color-secondary: var(--color-surface-2);
+  --color-secondary-foreground: var(--color-text);
+  --color-selected: var(--color-selected);
+  --color-selected-border: var(--color-selected-border);
+  --color-border: var(--color-border);
+  --color-input: var(--color-border);
+  --color-ring: var(--color-primary);
+  --color-primary: var(--color-primary);
+  --color-primary-foreground: var(--color-on-primary);
+  --color-destructive: var(--color-danger);
+  --color-destructive-foreground: var(--color-on-danger);
+  --color-success: var(--color-success);
+  --color-warning: var(--color-warning);
+  --color-danger: var(--color-danger);
+  --color-folder: var(--color-folder);
+  --color-folder-tab: var(--color-folder-tab);
+  --color-scrim: var(--color-scrim);
+  --color-on-scrim: var(--color-on-scrim);
+  --color-disk: var(--color-disk);
+  --color-icon-image: var(--color-icon-image);
+  --color-icon-video: var(--color-icon-video);
+  --color-icon-audio: var(--color-icon-audio);
+  --color-icon-pdf: var(--color-icon-pdf);
+  --color-icon-word: var(--color-icon-word);
+  --color-icon-excel: var(--color-icon-excel);
+  --color-icon-powerpoint: var(--color-icon-powerpoint);
+  --color-icon-archive: var(--color-icon-archive);
+  --color-icon-code: var(--color-icon-code);
+  --color-icon-text: var(--color-icon-text);
+  --color-icon-paper: var(--color-icon-paper);
+  --color-icon-paper-edge: var(--color-icon-paper-edge);
+
+  --color-drive-1: var(--drive-1);
+  --color-drive-2: var(--drive-2);
+  --color-drive-3: var(--drive-3);
+  --color-drive-4: var(--drive-4);
+  --color-drive-5: var(--drive-5);
+  --color-drive-6: var(--drive-6);
+  --color-drive-7: var(--drive-7);
+  --color-drive-8: var(--drive-8);
+
+  --shadow-menu: var(--shadow-menu);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-base text-foreground;
+  }
+}
+
+@layer components {
+  .od-focus {
+    outline: none;
+  }
+  .od-focus:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
+  }
+
+  .od-toolbar-btn {
+    @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-foreground select-none;
+  }
+  .od-toolbar-btn:hover:not(:disabled) {
+    @apply bg-accent;
+  }
+  .od-toolbar-btn:disabled,
+  .od-toolbar-btn[aria-disabled="true"] {
+    @apply opacity-40;
+  }
+  .od-toolbar-btn[aria-pressed="true"] {
+    @apply bg-selected;
+  }
+
+  .od-item {
+    @apply rounded-sm border border-transparent select-none;
+  }
+  .od-item:hover {
+    @apply bg-accent;
+  }
+  .od-item[aria-selected="true"] {
+    @apply border-selected-border bg-selected;
+  }
+  .od-item:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -1px;
+  }
+  .od-item[data-cut="true"] {
+    opacity: 0.5;
+  }
+
+  .od-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border) transparent;
+  }
+
+  .od-truncate-2 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Touch devices get 44 px targets; mouse users keep the compact 32/36 px Explorer density. */
+@media (pointer: coarse) {
+  .od-toolbar-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .od-touch {
+    min-height: 44px;
+  }
+}
