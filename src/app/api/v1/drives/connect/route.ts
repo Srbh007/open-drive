@@ -10,7 +10,7 @@ const COOKIE = { httpOnly: true, secure: env.NODE_ENV === 'production', sameSite
 
 export const GET = defineRoute({
   auth: 'session',
-  role: 'admin',
+ 
   handler: async () => {
     const { state, verifier, challenge } = newConnectChallenge()
     const store = await cookies()

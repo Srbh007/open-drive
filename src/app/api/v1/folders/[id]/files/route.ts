@@ -16,7 +16,7 @@ export const GET = defineRoute({
 export const POST = defineRoute({
   auth: 'either',
   scope: 'files:write',
-  role: 'editor',
+ 
   params: UuidParam,
   status: 201,
   handler: async ({ req, actor, params }) => {

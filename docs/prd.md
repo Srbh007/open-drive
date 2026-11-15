@@ -14,10 +14,9 @@ Open Drive is a private web portal for the Electro Global team. It joins any num
 
 | Role | Who | Notes |
 |---|---|---|
-| owner | The `OWNER_EMAIL` account (sharmasaurabh2604@gmail.com) | Auto-approved on first sign-in; cannot be demoted |
-| admin | Trusted team leads | Same as owner except changing the owner |
-| editor | Content and product team | Upload, rename, move, delete, links |
-| viewer | Everyone else approved | Browse, preview, download |
+| owner | The `OWNER_EMAILS` accounts (sharmasaurabh2604@gmail.com, saurabh.electroglobal@gmail.com) | Auto-approved on first sign-in; cannot be demoted; everything, incl. platform settings, API keys, webhooks |
+| admin | Team leads, made by the owner | Leads teams; sees and edits the Drives of its team members and manages those members; cannot change roles |
+| user | Every other approved person | Connects own Drives; sees and edits own Drives and granted Drives or folders |
 | guest | No login | Opens `/s/` share links and `/i/` image links only |
 | service (API key) | EG Automation and future systems | Only the scopes and folders on its key |
 
@@ -36,20 +35,20 @@ Open Drive is a private web portal for the Electro Global team. It joins any num
 
 ### Existing features (built in v1, kept; acceptance re-tested after the refactor)
 
-**F1. Sign-in and approval.** As a team member, I sign in with Google and wait for the owner to approve me, so only known people get in.
-- [ ] Given a new Google account, when it signs in, then it sees "Waiting for approval" and every data API returns 403.
-- [ ] Given the owner email, when it signs in the first time, then it is owner and approved.
+**F1. Sign-in and approval.** As a team member, I sign in with Google or with email and password, and wait for the owner to approve me, so only known people get in.
+- [ ] Given a new account, when it signs in, then it sees "Waiting for approval" and every data API returns 403.
+- [ ] Given an address in `OWNER_EMAILS`, when it signs in the first time (Google, or email and password when no account exists yet), then it is owner and approved.
 - [ ] Given a suspended user, when they make any request, then they are signed out.
 Priority: Must (exists)
 
-**F2. Connect Drives from the website.** As the owner, I click **Settings → Drives → Connect Drive**, choose a Google account and see it appear as a disk in the navigation pane, so I never touch server config to add storage.
+**F2. Connect Drives from the website.** As an approved user, I click **Settings → Drives → Connect Drive**, choose my Google account and see it appear as a disk in the navigation pane, so I never touch server config to add storage.
 - [ ] Given I connect N accounts, then N disks show with used / total storage from Google.
 - [ ] Given a Drive's Google grant expires, then its disk shows "Reconnect" and a Reconnect button works.
 - [ ] Disconnect revokes the token at Google and removes that Drive's index.
 - [ ] Loading: "Connecting…"; error: "Google did not allow access. Try again."
 Priority: Must (exists)
 
-**F3. Per-user Drive visibility.** As the owner, I choose which Drives each user sees and whether they can edit there.
+**F3. Per-user Drive visibility.** As the owner, or the admin of the user's team, I choose which Drives that user sees and whether they can edit there.
 - [ ] A user's tree, search, dashboard and upload picker show only assigned Drives; a guessed id returns 403.
 Priority: Must (exists)
 
@@ -79,7 +78,7 @@ Priority: Must (exists)
 **F10. Explorer layout.** As a team member, I get a screen laid out like Windows 11 File Explorer, so I already know how to use it.
 - [ ] Address row: Back, Forward, Up, Refresh, a breadcrumb address bar with chevrons (each crumb opens a list of sibling folders; Ctrl+L turns it into an editable path), and a search box on the right ("Search *<folder>*").
 - [ ] Command bar: **New ▾** (Folder, Upload files, Upload folder), Cut, Copy, Paste, Rename, Share (copy link), Delete, **Sort ▾**, **View ▾**, **… ▾** (Copy image link, Edit in Google, Properties, Select all, Invert selection). Buttons that do not apply to the selection are disabled.
-- [ ] Navigation pane: Home, Gallery, pinned items (Dashboard, Upload, Links, Favorites), then **This PC** listing each connected Drive as a disk with label, account and storage bar; folders expand with chevrons; admins also see Team and Settings.
+- [ ] Navigation pane: Home, Gallery, pinned items (Dashboard, Upload, Links, Favorites), then **This PC** listing each connected Drive as a disk with label, account and storage bar; folders expand with chevrons; admins also see Team, and the owner also sees Settings.
 - [ ] Status bar: "58 items | 1 item selected | 441 KB".
 - [ ] Details/Preview pane toggle on the right of the command bar.
 - [ ] Light and dark themes; dark matches the owner's screenshot.
@@ -97,12 +96,12 @@ Priority: Must
 - [ ] Given I paste into a Drive where I have no edit right, then Paste is disabled with the tooltip "You can't edit this Drive".
 Priority: Must (copy across Drives: Should)
 
-**F13. New folder.** As an editor, I create a folder from New ▾ or the empty-space right-click menu.
+**F13. New folder.** As a user with edit rights, I create a folder from New ▾ or the empty-space right-click menu.
 Priority: Must
 
 ### New in v2.0: EG Automation API (from "Open Drive · Changes Needed for EG Automation v0.1")
 
-**F14. API keys.** As the owner or an admin, I create an API key in **Settings → API keys** with a name, scopes (`files:read`, `files:write`, `links:create`, `webhooks:manage`), one or more folders and an expiry, so a system gets only what it needs.
+**F14. API keys.** As the owner, I create an API key in **Settings → API keys** with a name, scopes (`files:read`, `files:write`, `links:create`, `webhooks:manage`), one or more folders and an expiry, so a system gets only what it needs.
 - [ ] The key is shown once with a Copy button and a warning; afterwards only its prefix is visible.
 - [ ] Revoke stops the key on its next request (401). Rotate issues a new secret and revokes the old one.
 - [ ] A key used on a folder it was not created for gets 403, also when the id is guessed.
@@ -139,7 +138,7 @@ Priority: Should
 **F21. Near real-time sync.** Google Drive push notifications trigger a sync of the changed Drive, so direct Drive uploads appear within about a minute.
 Priority: Should
 
-**F23. Public raw links ("Anyone with the link").** As an editor, I click **Share ▾ → Copy raw link** on any file and get a permanent public URL that ends with the real file name and extension (e.g. `https://<domain>/r/<code>/banner.jpg`, `song.mp3`, `report.xlsx`, `data.csv`), so I can paste it into product listings, spreadsheets, configs and other tools.
+**F23. Public raw links ("Anyone with the link").** As a user with edit rights, I click **Share ▾ → Copy raw link** on any file and get a permanent public URL that ends with the real file name and extension (e.g. `https://<domain>/r/<code>/banner.jpg`, `song.mp3`, `report.xlsx`, `data.csv`), so I can paste it into product listings, spreadsheets, configs and other tools.
 - [ ] Anyone opening the URL (browser, `curl`, another server) gets the **raw bytes** with the right `Content-Type` and `Content-Length`: no login, no HTML page.
 - [ ] Video and audio links support Range (206), so they play and seek in a browser or `<video>` tag.
 - [ ] Google Docs/Sheets/Slides are exported on the fly as `.docx` / `.xlsx` / `.pptx`; folders cannot get a raw link.
@@ -152,28 +151,28 @@ Priority: Must
 **F22. API documentation.** An OpenAPI 3.1 file (`docs/openapi.json`, served at `/api/v1/openapi.json`) is the fixed contract EG Automation builds against.
 Priority: Must
 
-**F24. Per-folder access for people.** As the owner, I give a team member access to **specific folders** (not only whole Drives), each with *can view* or *can edit*, so a freelancer or department sees only the folders meant for them.
+**F24. Per-folder access for people.** As the owner, or the admin of a person's team, I give that person access to **specific folders** (not only whole Drives), each with *can view* or *can edit*, so a freelancer or department sees only the folders meant for them.
 - [ ] Given Ravi has a folder grant on `Marketing ▸ Social Content`, when he signs in and opens This PC, then he sees the Marketing disk; opening it shows only `Social Content` (no other folders or loose files of that Drive).
 - [ ] Given that grant, when he opens `Social Content`, then he sees everything inside it, at any depth; breadcrumbs start at `Social Content` (names of parent folders are never shown).
 - [ ] Given a guessed id of any file outside his folders, when he opens it, then he gets 403 (same as any other Drive he has no access to).
 - [ ] Search, Gallery, Home "recent files" and Favorites only ever show files inside his folders.
-- [ ] *Can edit* on a folder lets an editor upload, create folders, rename, move and delete **inside** it, and create share/raw links for its files; moving something out to a place he cannot edit is refused. A viewer-role user is read-only even with *can edit* ticked (role caps the grant).
+- [ ] *Can edit* on a folder lets the grantee upload, create folders, rename, move and delete **inside** it, and create share/raw links for its files; moving something out to a place he cannot edit is refused. Edit rights come only from ownership and grants, never from the role.
 - [ ] Whole-Drive grants keep working; a user may have both kinds. Effective right on a file = the strongest grant that covers it.
-- [ ] Only the owner and admins can add or remove grants (Team → Access). Every change is written to the audit log. If a granted folder is deleted, its grants disappear; if it is trashed, the grant gives nothing until it is restored.
+- [ ] Only the owner, or an admin for members of their own teams, can add or remove grants (Team → Access). Every change is written to the audit log. If a granted folder is deleted, its grants disappear; if it is trashed, the grant gives nothing until it is restored.
 - [ ] Drive storage (used/total) is shown only to people with whole-Drive access.
 - [ ] Empty state for a person with no grants: "You don't have access to any folders yet. Ask the owner to share one with you."
 Priority: Must
 
-**F25. Bulk share links for spreadsheets.** As an editor, I select many files (Ctrl/Shift-click or Ctrl+A), choose **Share ▾ → Copy links for N files** and a kind (*Edit*, *View only*, *Raw file*, *Image*), and get every link at once, so I can paste them into a sheet for Amazon and other listings.
+**F25. Bulk share links for spreadsheets.** As a user with edit rights, I select many files (Ctrl/Shift-click or Ctrl+A), choose **Share ▾ → Copy links for N files** and a kind (*Edit*, *View only*, *Raw file*, *Image*), and get every link at once, so I can paste them into a sheet for Amazon and other listings.
 - [ ] One request creates (or reuses) a link for every selected file the user may share; folders are skipped for raw/image, non-images are skipped for image links; the toast says how many were copied and how many skipped and why.
 - [ ] The clipboard holds one row per file: `file name<TAB>link`, so pasting into Google Sheets or Excel fills two columns (name, link).
 - [ ] Up to 500 files per action; the server re-checks edit rights on every file (Drive or folder grant).
 - [ ] Existing links are reused (no duplicates, password/expiry untouched).
 Priority: Must
 
-**F26. Appearance settings (platform theme).** As the owner or an admin, I set the brand colours (light and dark), font and corner style for everyone in **Settings → Appearance**, with a live preview and **Reset to default**; as any user, I choose **Light / Dark / System** for myself.
+**F26. Appearance settings (platform theme).** As the owner, I set the brand colours (light and dark), font and corner style for everyone in **Settings → Appearance**, with a live preview and **Reset to default**; as any user, I choose **Light / Dark / System** for myself.
 - [ ] Values are validated on the server (hex colours, fonts from a fixed list, radius 0–16 px) and stored in `settings`; they apply to every page on the next load without a redeploy, and every change is audited.
-- [ ] Only owner/admin can save the platform theme (403 for others); each user's Light/Dark/System choice is stored in their browser and applied before first paint (no flash).
+- [ ] Only the owner can save the platform theme (403 for others); each user's Light/Dark/System choice is stored in their browser and applied before first paint (no flash).
 - [ ] Text keeps 4.5:1 contrast: a primary colour that fails contrast against the background is refused with a clear message.
 Priority: Must
 
@@ -189,7 +188,7 @@ Priority: Must
 
 ## 4. Out of scope (this version)
 
-- Cloudflare Workers/R2, any second host. (Vercel + Supabase + Upstash only.)
+- Cloudflare Workers/R2, any second host. (Vercel + Supabase only.)
 - Moving file bytes out of Google Drive (Supabase Storage is **not** used for files).
 - Native desktop app, drive-letter mounting, local sync.
 - OneDrive / Dropbox.
@@ -200,20 +199,23 @@ Priority: Must
 
 ## 5. Roles and permissions
 
-| Action | owner | admin | editor | viewer | guest | API key |
-|---|---|---|---|---|---|---|
-| Approve users, set roles, Drive and folder access | ✓ | ✓ (not owner, not admins) | – | – | – | – |
-| Change platform appearance (colours, font, corners) | ✓ | ✓ | – | – | – | – |
-| Be demoted, suspended or removed | never | by owner | by owner/admin | by owner/admin | – | – |
-| Connect / disconnect Drives | ✓ | ✓ | – | – | – | – |
-| Create / revoke API keys | ✓ | ✓ | – | – | – | – |
-| Settings (link defaults, upload rules) | ✓ | ✓ | – | – | – | – |
-| Browse, search, preview, download (assigned Drives **or assigned folders**) | ✓ all | ✓ all | ✓ | ✓ | – | `files:read`, own folders |
-| Upload, new folder, rename, move, delete | ✓ | ✓ | ✓ with can-edit | – | edit link only | `files:write`, own folders |
-| Create share / image / raw links | ✓ | ✓ | ✓ (with can-edit on that Drive) | – | – | – |
-| Create signed raw links | ✓ | ✓ | ✓ | ✓ | – | `links:create`, own folders |
-| Manage webhooks | ✓ | ✓ | – | – | – | `webhooks:manage`, own folders |
-| Open `/s/`, `/i/` and `/r/` links | ✓ | ✓ | ✓ | ✓ | ✓ | anyone |
+| Action | owner | admin | user | guest | API key |
+|---|---|---|---|---|---|
+| Approve users, set roles, Drive and folder access | ✓ all | ✓ members of their teams (no roles) | – | – | – |
+| Create teams, set a team's admin | ✓ | – | – | – | – |
+| Add or remove team members | ✓ | ✓ own teams | – | – | – |
+| Change platform appearance (colours, font, corners) | ✓ | – | – | – | – |
+| Be demoted, suspended or removed | never | by owner | by owner or their team's admin (suspend only) | – | – |
+| Connect a Drive | ✓ | ✓ | ✓ | – | – |
+| Relabel or disconnect a Drive | ✓ all | own and team members' Drives | own Drives | – | – |
+| Create / revoke API keys | ✓ | – | – | – | – |
+| Settings (link defaults, upload rules) | ✓ | – | – | – | – |
+| Browse, search, preview, download (own, team or granted Drives **or granted folders**) | ✓ all | ✓ own, team members', granted | ✓ own and granted | – | `files:read`, own folders |
+| Upload, new folder, rename, move, delete | ✓ | where they can edit | where they can edit (own Drives, grants with can-edit) | edit link only | `files:write`, own folders |
+| Create share / image / raw links | ✓ | where they can edit | where they can edit | – | – |
+| Create signed raw links | ✓ | ✓ | ✓ | – | `links:create`, own folders |
+| Manage webhooks | ✓ | – | – | – | `webhooks:manage`, own folders |
+| Open `/s/`, `/i/` and `/r/` links | ✓ | ✓ | ✓ | ✓ | anyone |
 
 ## 6. SEO goals
 
@@ -236,7 +238,6 @@ Not applicable: Open Drive is a private tool. Every page sends `noindex`; `/d/` 
 |---|---|---|
 | Google OAuth + Drive API v3 | Login; storage, metadata, changes, push notifications | Out (and Google push in) |
 | Supabase (Postgres) | Index, users, links, keys, events | Out |
-| Upstash Redis | Access-token cache, rate limits | Out |
 | Vercel Cron | Sync (5 min), webhook delivery (1 min), channel renewal, cleanup | In |
 | EG Automation | Reads files, creates signed links, receives webhooks, uploads assets | In (API) and out (webhooks) |
 | Meta / YouTube / LinkedIn fetchers | Download raw files from `/d/` links | In |
@@ -254,7 +255,7 @@ No personal data is sent to third parties except Google (storage) and the webhoo
 
 ## 11. Constraints
 
-- Hosting: Vercel Pro (Next.js) + Supabase (Postgres, Mumbai region `ap-south-1`) + Upstash Redis. No Cloudflare.
+- Hosting: Vercel Pro (Next.js) + Supabase (Postgres, Mumbai region `ap-south-1`) . Vercel functions run in `bom1` (Mumbai), next to the database. No Cloudflare, no Redis.
 - Delivery: implemented continuously in phases P1–P5 (see `task.md`); EG Automation Must items (F14–F16, F22) and F23 come first, hard limit Fri 2026-11-27.
 - Team: 1 full-stack developer with Claude Code.
 - Devices: desktop Chrome/Edge first (installable PWA), responsive down to 375 px.
@@ -264,6 +265,6 @@ No personal data is sent to third parties except Google (storage) and the webhoo
 
 None blocking. Decisions taken on 2026-11-09 and recorded in `memory.md`:
 1. Download links use the main app domain (`NEXT_PUBLIC_APP_URL`); a separate subdomain can be added later without API change.
-2. Only owner and admins create API keys; keys default to 90-day expiry.
+2. Only the owner creates API keys; keys default to 90-day expiry.
 3. Signed link maximum stays 24 h, as the change request asks.
 4. Vercel bandwidth alert at 500 GB/month; owner reviews before raising.

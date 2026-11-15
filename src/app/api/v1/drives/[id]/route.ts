@@ -1,18 +1,18 @@
-// Purpose: PATCH/DELETE /api/v1/drives/:id — relabel or disconnect a Drive (admin).
+// Purpose: PATCH/DELETE /api/v1/drives/:id — relabel or disconnect a Drive (any approved user).
 import { defineRoute, UuidParam } from '@/server/api/route'
 import { disconnectDrive, updateDrive, UpdateDriveSchema } from '@/server/services/drives'
 
 export const PATCH = defineRoute({
   auth: 'session',
-  role: 'admin',
+ 
   params: UuidParam,
   body: UpdateDriveSchema,
-  handler: ({ params, body }) => updateDrive(params.id, body),
+  handler: ({ actor, params, body }) => updateDrive(actor.user, params.id, body),
 })
 
 export const DELETE = defineRoute({
   auth: 'session',
-  role: 'admin',
+ 
   params: UuidParam,
-  handler: ({ actor, params }) => disconnectDrive(params.id, actor.user.id),
+  handler: ({ actor, params }) => disconnectDrive(actor.user, params.id),
 })

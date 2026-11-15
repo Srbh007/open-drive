@@ -17,7 +17,7 @@ export const GET = defineRoute({
 
 export const PATCH = defineRoute({
   auth: 'session',
-  role: 'editor',
+ 
   params: UuidParam,
   body: PatchFileSchema,
   handler: ({ actor, params, body }) => patchFile(actor.user, params.id, body),
@@ -25,7 +25,7 @@ export const PATCH = defineRoute({
 
 export const DELETE = defineRoute({
   auth: 'session',
-  role: 'editor',
+ 
   params: UuidParam,
   handler: ({ actor, params }) => trashFiles(actor.user, [params.id]),
 })

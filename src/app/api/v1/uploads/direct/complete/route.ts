@@ -2,4 +2,4 @@
 import { defineRoute } from '@/server/api/route'
 import { completeDirect, DirectCompleteSchema } from '@/server/services/uploads'
 
-export const POST = defineRoute({ auth: 'session', role: 'editor', body: DirectCompleteSchema, handler: ({ actor, body }) => completeDirect(actor.user, body) })
+export const POST = defineRoute({ auth: 'session', body: DirectCompleteSchema, handler: ({ actor, body }) => completeDirect(actor.user, body) })

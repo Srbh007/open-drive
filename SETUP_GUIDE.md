@@ -4,7 +4,7 @@ For the developer who will deploy Open Drive. First install the packages (`INSTA
 
 **What Open Drive is:** a private website that shows every company Google Drive in one Windows-11-Explorer-style portal, plus an API (`/api/v1`) for EG Automation and public raw file links. Files always stay in Google Drive; the app keeps an index of them in Postgres.
 
-**Stack:** Next.js 15 on **Vercel** · **Supabase Postgres** (database only; no Supabase Auth or Storage) · **Upstash Redis** · **Google Drive API** with Google sign-in (Auth.js).
+**Stack:** Next.js 15 on **Vercel** · **Supabase Postgres** (database only; no Supabase Auth or Storage) · **Google Drive API** with Google sign-in (Auth.js).
 
 **Read first:** `README.md` (short version of this guide). The docs in `docs/` explain everything in depth:
 
@@ -26,7 +26,7 @@ For the developer who will deploy Open Drive. First install the packages (`INSTA
 |---|---|
 | Owner Google account | `sharmasaurabh2604@gmail.com` (becomes owner automatically on first Google sign-in) |
 | Domain | e.g. `drive.<company-domain>`, the one you will point at Vercel |
-| Access | Supabase, Google Cloud, Vercel and Upstash accounts (or invites to the company's) |
+| Access | Supabase, Google Cloud and Vercel accounts (or invites to the company's) |
 
 Never put real secrets in the code, the zip, chat or email. They live only in Vercel environment variables and your local `.env.local`.
 
@@ -38,7 +38,7 @@ Never put real secrets in the code, the zip, chat or email. They live only in Ve
 2. **Project Settings → Database → Connection string**:
    - **Transaction pooler**, port **6543** → `DATABASE_URL` (used by the app on Vercel).
    - **Session pooler** or **direct**, port **5432** → `DATABASE_URL_DIRECT` (used only for migrations).
-3. Don't create tables by hand; step 6 does it. The migrations also switch on row-level security for every table, so Supabase's public anon key can read nothing. Never add that key to this app.
+3. Don't create tables by hand; step 5 does it. The migrations also switch on row-level security for every table, so Supabase's public anon key can read nothing. Never add that key to this app.
 
 ## Step 2. Google Cloud (sign-in + Drive access)
 
@@ -56,11 +56,7 @@ Never put real secrets in the code, the zip, chat or email. They live only in Ve
      - `http://localhost:3000/api/v1/drives/connect/callback`
 4. Copy the client ID and client secret → `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`.
 
-## Step 3. Upstash Redis
-
-Vercel → **Storage → Marketplace → Upstash Redis** → connect it to the project. This adds `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` automatically. Redis caches Google access tokens and holds the rate limits.
-
-## Step 4. Generate the secrets
+## Step 3. Generate the secrets
 
 The fastest way:
 
@@ -68,7 +64,7 @@ The fastest way:
 node scripts/setup-env.mjs
 ```
 
-It writes `.env.local` with every secret generated and lists the six account values you still have to paste in (Google ID/secret, the two Supabase URLs, the two Upstash values).
+It writes `.env.local` with every secret generated and lists the four account values you still have to paste in (Google ID/secret, the two Supabase URLs).
 
 Or generate them by hand:
 
@@ -88,21 +84,20 @@ openssl rand -hex 32      # DOWNLOAD_SIGNING_KEY
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | from step 2 |
 | `DATABASE_URL` | Supabase transaction pooler, port 6543 |
 | `DATABASE_URL_DIRECT` | Supabase session/direct, port 5432 |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | from step 3 |
 | `ENCRYPTION_KEY` | generated (32 bytes base64). **Never change it after go-live**: stored Google tokens become unreadable and every Drive must be reconnected. |
 | `CRON_SECRET` | generated |
 | `API_KEY_PEPPER` | generated. Changing it invalidates every API key. |
 | `DOWNLOAD_SIGNING_KEY` | generated. Changing it kills every outstanding `/d` link, which is safe since they last 24 h at most. |
-| `OWNER_EMAIL` | `sharmasaurabh2604@gmail.com` |
+| `OWNER_EMAILS` | `sharmasaurabh2604@gmail.com,saurabh.electroglobal@gmail.com` (comma-separated; these addresses become owners on first sign-in) |
 | `NEXT_PUBLIC_APP_URL` | `https://<domain>`, no trailing slash |
 
 **Never set `DEMO_LOGIN` on Vercel or any server.** It only exists for the local `pnpm demo`. The code refuses it on Vercel and on any non-localhost URL anyway.
 
-## Step 5. Vercel
+## Step 4. Vercel
 
 1. Push this code to a GitHub repository (the owner's is `Srbh007/open-drive`; this zip is newer than what is on GitHub, so commit it there, e.g. on a branch, and merge to `main`), then **Vercel → Add New Project → Import** it. Framework preset: Next.js. Install command: `pnpm install`. Build command: `pnpm build`.
 2. Plan: **Pro**. The crons run every minute and functions need up to 800 s for large downloads.
-3. **Settings → Environment Variables**: every variable from step 4, for **Production** (and Preview if you use previews; ideally with a separate Supabase project).
+3. **Settings → Environment Variables**: every variable from step 3, for **Production** (and Preview if you use previews; ideally with a separate Supabase project).
 4. **Settings → Functions**: **Fluid compute ON**.
 5. **Firewall → Custom rule**: *If request path starts with `/d/` **or** `/r/` → **Bypass*** (skip challenges). Instagram/Meta's downloader cannot solve challenges; without this rule, posting to Instagram fails.
 6. **Domains**: add the domain and set the DNS records Vercel shows. HTTPS is automatic.
@@ -115,7 +110,7 @@ openssl rand -hex 32      # DOWNLOAD_SIGNING_KEY
    | Push channel renew | every 6 h |
    | Cleanup | daily |
 
-## Step 6. Database migrations (once, and after any schema change)
+## Step 5. Database migrations (once, and after any schema change)
 
 From your computer, with the **direct** (5432) URL:
 
@@ -137,14 +132,14 @@ Migrations are in `drizzle/`:
 
 Later schema changes need `pnpm db:generate`, which creates a new forward migration.
 
-## Step 7. Deploy and first sign-in
+## Step 6. Deploy and first sign-in
 
 1. Vercel → **Deploy** (or push to `main`).
 2. The owner opens `https://<domain>` → **Continue with Google** with `sharmasaurabh2604@gmail.com`. They are now **owner**, approved automatically, and nobody can demote, suspend or remove them.
 3. **Settings → Drives → Connect Drive**, once for every company Google account. Sign in to that account in the Google window. Each Drive appears under **This PC**, and the first scan runs in the background; big Drives take a few cron runs.
-4. Team members sign in with Google and wait on "Waiting for approval". The owner or an admin goes to **Team** → approve → role → Drive access (Can see / Can edit) and/or **Folder access**.
+4. Team members sign in with Google (or create an account with email and password) and wait on "Waiting for approval". The owner, or the admin of their team, goes to **Team** → approve → add to a team → Drive access (Can see / Can edit) and/or **Folder access**.
 
-## Step 8. Connect EG Automation (when needed)
+## Step 7. Connect EG Automation (when needed)
 
 1. In a Drive, create a folder `Social Content` → right-click → **Set up social folders** (creates Inbox / Ready / Published / AI Generated).
 2. **Settings → API keys → Create**:
@@ -159,7 +154,7 @@ Later schema changes need `pnpm db:generate`, which creates a new forward migrat
    scripts/acceptance.sh https://<domain> od_live_… <folder-id>
    ```
 
-## Step 9. Go-live checklist
+## Step 8. Go-live checklist
 
 - [ ] `pnpm verify` passes on your machine. It runs typecheck, lint, rules, 191 tests and the build.
 - [ ] Owner signs in with Google and lands as owner. A second Google account lands on "Waiting for approval".
@@ -167,12 +162,12 @@ Later schema changes need `pnpm db:generate`, which creates a new forward migrat
 - [ ] Opening a photo, a PDF and a video works, and videos seek.
 - [ ] Share → Copy raw link: the link opens in a private/incognito window and returns the file itself.
 - [ ] Revoking that link on the **Links** page makes it stop working.
-- [ ] A Viewer can't upload, rename or delete. A folder-only user sees only their folder.
+- [ ] A user with only *Can see* on a Drive can't upload, rename or delete. A folder-only user sees only their folder.
 - [ ] Vercel → Crons shows sync and webhooks running without errors.
 - [ ] The Firewall bypass for `/d/` and `/r/` is active.
 - [ ] Vercel bandwidth alert set at 500 GB/month: file downloads stream through Vercel.
 
-## Step 10. Before or soon after launch (from the latest code review and security audit)
+## Step 9. Before or soon after launch (from the latest code review and security audit)
 
 These are known, documented and not blocking a first launch, but should be scheduled:
 

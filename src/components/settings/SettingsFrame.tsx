@@ -1,8 +1,9 @@
 "use client"
-// Purpose: Settings page frame — title, General · API keys · Webhooks tabs, and the admin-only gate.
+// Purpose: Settings page frame — title, General · API keys · Webhooks tabs, and the role gate (need: user | admin | owner).
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { isAdminRole, useMe } from "@/components/explorer/use-explorer-data"
+import { isAdminRole, isOwnerRole, useMe } from "@/components/explorer/use-explorer-data"
+import { MSG } from "@/lib/messages"
 import { cn } from "@/lib/utils"
 
 const TABS = [
@@ -12,14 +13,15 @@ const TABS = [
   { href: "/settings/appearance", label: "Appearance" },
 ]
 
-export function SettingsFrame({ title, children, adminOnly = true, tabs = true }: { title: string; children: React.ReactNode; adminOnly?: boolean; tabs?: boolean }) {
+export function SettingsFrame({ title, children, need = "owner", tabs = true }: { title: string; children: React.ReactNode; need?: "user" | "admin" | "owner"; tabs?: boolean }) {
   const pathname = usePathname()
   const { data: me, isLoading } = useMe()
-  const admin = isAdminRole(me?.role)
+  const owner = isOwnerRole(me?.role)
+  const allowed = need === "user" ? Boolean(me) : need === "admin" ? isAdminRole(me?.role) : owner
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 sm:p-6">
       <h1 className="text-xl font-semibold">{title}</h1>
-      {admin && tabs && (
+      {owner && tabs && (
         <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto border-b border-border">
           {TABS.map((t) => (
             <Link
@@ -35,8 +37,8 @@ export function SettingsFrame({ title, children, adminOnly = true, tabs = true }
       )}
       {isLoading ? (
         <div className="h-32 animate-pulse rounded-md bg-muted" aria-busy="true" />
-      ) : adminOnly && !admin ? (
-        <p className="rounded-md border border-border p-4 text-muted-foreground">Only the owner and admins can open this page.</p>
+      ) : !allowed ? (
+        <p className="rounded-md border border-border p-4 text-muted-foreground">{need === "admin" ? "Only the owner and admins can open this page." : MSG.settingsOwnerOnly}</p>
       ) : (
         children
       )}

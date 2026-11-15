@@ -61,7 +61,6 @@ This starts a temporary Postgres on the computer with sample Drives, files and p
 | Framework | next 15.5, react 19, typescript |
 | Sign-in | next-auth 5 (Auth.js, Google) |
 | Database | drizzle-orm, drizzle-kit (migrations), postgres (postgres-js) |
-| Cache / rate limits | @upstash/redis, @upstash/ratelimit |
 | UI | tailwindcss 4, @base-ui/react, Radix (dialog, menus, tabs), lucide-react, sonner, next-themes |
 | Data in the browser | @tanstack/react-query, @tanstack/react-virtual, zustand |
 | Viewers | pdfjs-dist (PDF), docx-preview (Word), xlsx / SheetJS (Excel), shiki (code) |

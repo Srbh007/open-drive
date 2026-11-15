@@ -36,8 +36,8 @@ describe('bulk links (F25)', () => {
   })
 
   it('works for folder grants and refuses read-only people', async () => {
-    const [ravi] = await db.insert(users).values({ googleSub: 'g-r', email: 'r@example.com', name: 'R', status: 'approved', role: 'editor' }).returning()
-    await setFolderAccess(s.owner.id, ravi.id, [{ folderId: s.ready.id, canEdit: true }])
+    const [ravi] = await db.insert(users).values({ googleSub: 'g-r', email: 'r@example.com', name: 'R', status: 'approved', role: 'user' }).returning()
+    await setFolderAccess(s.owner, ravi.id, [{ folderId: s.ready.id, canEdit: true }])
     expect((await createShareLinksBulk(ravi, { fileIds: [s.image.id, s.secret.id], kind: 'edit' })).links.map((l) => l.fileId)).toEqual([s.image.id])
     expect((await createShareLinksBulk(s.viewer, { fileIds: [s.image.id] })).links).toEqual([])
   })
@@ -90,9 +90,9 @@ describe('per-request cache (F27)', () => {
 })
 
 describe('owner protection (architecture §6a)', () => {
-  it('nobody can demote, suspend or change the owner, and only the owner manages admins', async () => {
+  it('nobody can demote, suspend or change the owner, and only the owner manages roles and admins', async () => {
     await expect(updateUser(s.editor, s.owner.id, { status: 'suspended' })).rejects.toMatchObject({ status: 403 })
-    await expect(updateUser(s.owner, s.owner.id, { role: 'viewer' })).rejects.toMatchObject({ status: 403 })
+    await expect(updateUser(s.owner, s.owner.id, { role: 'user' })).rejects.toMatchObject({ status: 403 })
     const [admin] = await db.insert(users).values({ googleSub: 'g-a', email: 'a@example.com', name: 'A', status: 'approved', role: 'admin' }).returning()
     await expect(updateUser(admin, s.owner.id, { status: 'suspended' })).rejects.toMatchObject({ status: 403 })
     await expect(updateUser(admin, s.editor.id, { role: 'admin' })).rejects.toMatchObject({ status: 403 })

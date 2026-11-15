@@ -1,6 +1,5 @@
 "use client"
 // Purpose: "This PC" — every visible Drive as a disk tile with label, account and storage bar.
-import { isAdminRole, useMe } from "./use-explorer-data"
 import Link from "next/link"
 import { driveColor } from "@/lib/drive-color"
 import { formatBytes } from "@/lib/format"
@@ -42,7 +41,6 @@ export function DiskTile({ drive }: { drive: DriveSummary }) {
 }
 
 export function ThisPcView({ drives, isLoading = false }: { drives: readonly DriveSummary[]; isLoading?: boolean }) {
-  const { data: me } = useMe()
   return (
     <>
       <div className="od-scroll min-h-0 flex-1 overflow-y-auto p-4">
@@ -52,7 +50,10 @@ export function ThisPcView({ drives, isLoading = false }: { drives: readonly Dri
             {[0, 1, 2].map((i) => <div key={i} className="h-20 animate-pulse rounded-md bg-muted" />)}
           </div>
         ) : drives.length === 0 ? (
-          <p className="py-12 text-center text-muted-foreground">{isAdminRole(me?.role) ? MSG.noDrives : MSG.noAccess}</p>
+          <div className="py-12 text-center text-muted-foreground">
+            <p>{MSG.noDrives}</p>
+            <Link href="/settings" className="od-focus mt-2 inline-block text-primary hover:underline">{MSG.connectDrive}</Link>
+          </div>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-2">
             {drives.map((d) => <DiskTile key={d.id} drive={d} />)}

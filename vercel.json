@@ -1,4 +1,7 @@
 {
+  "regions": [
+    "bom1"
+  ],
   "installCommand": "pnpm install",
   "buildCommand": "pnpm build",
   "headers": [

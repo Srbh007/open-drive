@@ -5,7 +5,7 @@ import { createRelaySession, RelaySessionSchema } from '@/server/services/upload
 export const POST = defineRoute({
   auth: 'either',
   scope: 'files:write',
-  role: 'editor',
+ 
   body: RelaySessionSchema,
   status: 201,
   handler: ({ actor, body }) => createRelaySession(actor, body),

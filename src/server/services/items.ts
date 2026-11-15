@@ -1,13 +1,14 @@
 // Purpose: read side of the portal — folder browsing, file details, search and favorites from the index (prd F4, F9, F11).
 import 'server-only'
-import { and, asc, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, inArray, or, sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/server/db'
-import { annotations, driveAccounts, files } from '@/server/db/schema'
+import { annotations, driveAccounts, files, userFavorites } from '@/server/db/schema'
 import { AppError } from '@/server/api/errors'
 import type { UserRow } from '@/server/api/actor'
 import { loadFileForActor, rightOnRow, userScope, visibleFilesSql, type FileRow, type UserScope } from '@/server/access'
-import { ancestorsOf } from '@/server/folder-scope'
+import { ancestorsOf, MAX_FOLDER_DEPTH } from '@/server/folder-scope'
+import { queryRows } from '@/server/db/rows'
 import { PageQuerySchema, pageOffset } from '@/server/api/pagination'
 import { paged } from '@/server/api/response'
 import type { FileItem } from '@/lib/types'
@@ -72,12 +73,24 @@ async function grantedRoots(scope: UserScope, driveId: string, q: z.infer<typeof
   const grants = scope.folders.filter((g) => g.driveId === driveId)
   if (grants.length === 0) throw new AppError('FORBIDDEN', 'No access to this Drive')
   const rows = await db.select().from(files).where(inArray(files.id, grants.map((g) => g.folderId)))
-  const granted = new Set(rows.map((r) => r.id))
-  const outer: FileRow[] = []
-  for (const row of rows) {
-    const ancestors = await ancestorsOf(row.driveAccountId, row.parentProviderId)
-    if (!ancestors.some((a) => granted.has(a.id))) outer.push(row)
-  }
+  // One recursive pass walks every granted folder's ancestor chain; a grant with another grant above it is nested.
+  const ids = sql.join(rows.map((r) => sql`${r.id}::uuid`), sql`, `)
+  const nested = await queryRows<{ rootId: string }>(sql`
+    WITH RECURSIVE up AS (
+      SELECT g.id AS root_id, p.id AS anc_id, p.parent_provider_id, 1 AS depth
+        FROM files g
+        JOIN files p ON p.drive_account_id = ${driveId} AND p.provider_file_id = g.parent_provider_id AND p.is_folder
+       WHERE g.id IN (${ids})
+      UNION ALL
+      SELECT up.root_id, f.id, f.parent_provider_id, up.depth + 1
+        FROM up
+        JOIN files f ON f.drive_account_id = ${driveId} AND f.provider_file_id = up.parent_provider_id AND f.is_folder
+       WHERE up.depth < ${MAX_FOLDER_DEPTH}
+    )
+    SELECT DISTINCT root_id::text AS "rootId" FROM up WHERE anc_id IN (${ids})
+  `)
+  const nestedIds = new Set(nested.map((n) => n.rootId))
+  const outer: FileRow[] = rows.filter((r) => !nestedIds.has(r.id))
   outer.sort((a, b) => a.name.localeCompare(b.name) * (q.dir === 'desc' ? -1 : 1))
   const page = outer.slice(pageOffset(q), pageOffset(q) + q.limit)
   return paged(await toFileItems(page), { page: q.page, limit: q.limit, total: outer.length })
@@ -147,7 +160,7 @@ export async function searchFiles(user: UserRow, q: z.infer<typeof SearchQuerySc
       sql`${q.q.toLowerCase()} = any(${annotations.tags})`,
     ),
     q.type ? KIND_FILTERS[q.type] : undefined,
-    q.favorites === 'true' ? eq(annotations.favorite, true) : undefined,
+    q.favorites === 'true' ? exists(db.select({ one: sql`1` }).from(userFavorites).where(and(eq(userFavorites.fileId, files.id), eq(userFavorites.userId, user.id)))) : undefined,
   )
   const base = db.select({ file: files }).from(files).leftJoin(annotations, eq(annotations.fileId, files.id)).where(where)
   const [rows, [{ count }]] = await Promise.all([
@@ -160,10 +173,11 @@ export async function searchFiles(user: UserRow, q: z.infer<typeof SearchQuerySc
 export async function listFavorites(user: UserRow, q: z.infer<typeof PageQuerySchema>) {
   const visible = await visibleWhere(user)
   if (visible === null) return paged([], { page: q.page, limit: q.limit, total: 0 })
-  const where = and(visible, eq(files.trashed, false), eq(annotations.favorite, true))
+  // Stars are per person: only the caller's own user_favorites rows count.
+  const where = and(visible, eq(files.trashed, false), eq(userFavorites.userId, user.id))
   const [rows, [{ count }]] = await Promise.all([
-    db.select({ file: files }).from(files).innerJoin(annotations, eq(annotations.fileId, files.id)).where(where).orderBy(desc(files.modifiedAt)).limit(q.limit).offset(pageOffset(q)),
-    db.select({ count: sql<number>`count(*)::int` }).from(files).innerJoin(annotations, eq(annotations.fileId, files.id)).where(where),
+    db.select({ file: files }).from(files).innerJoin(userFavorites, eq(userFavorites.fileId, files.id)).where(where).orderBy(desc(files.modifiedAt)).limit(q.limit).offset(pageOffset(q)),
+    db.select({ count: sql<number>`count(*)::int` }).from(files).innerJoin(userFavorites, eq(userFavorites.fileId, files.id)).where(where),
   ])
   return paged(await toFileItems(rows.map((r) => r.file)), { page: q.page, limit: q.limit, total: count })
 }
@@ -175,22 +189,28 @@ export const AnnotationSchema = z.object({
   favorite: z.boolean().optional(),
 })
 
-export async function getAnnotation(fileId: string) {
-  const [row] = await db.select().from(annotations).where(eq(annotations.fileId, fileId)).limit(1)
-  return row
-    ? { caption: row.caption, description: row.description, tags: row.tags, favorite: row.favorite }
-    : { caption: null, description: null, tags: [] as string[], favorite: false }
+export async function getAnnotation(fileId: string, userId: string) {
+  const [[row], [star]] = await Promise.all([
+    db.select().from(annotations).where(eq(annotations.fileId, fileId)).limit(1),
+    db.select({ fileId: userFavorites.fileId }).from(userFavorites).where(and(eq(userFavorites.fileId, fileId), eq(userFavorites.userId, userId))).limit(1),
+  ])
+  return { caption: row?.caption ?? null, description: row?.description ?? null, tags: row?.tags ?? ([] as string[]), favorite: Boolean(star) }
 }
 
-/** Upsert that only touches the fields sent, so a favorite click never wipes a caption. */
+/** Caption/description/tags are shared (annotations); the star is per user (user_favorites). Only sent fields change. */
 export async function saveAnnotation(fileId: string, userId: string, input: z.infer<typeof AnnotationSchema>) {
-  const now = new Date()
-  const set = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined))
-  await db
-    .insert(annotations)
-    .values({ fileId, caption: input.caption ?? null, description: input.description ?? null, tags: input.tags ?? [], favorite: input.favorite ?? false, updatedBy: userId, updatedAt: now })
-    .onConflictDoUpdate({ target: annotations.fileId, set: { ...set, updatedBy: userId, updatedAt: now } })
-  return getAnnotation(fileId)
+  const { favorite, ...shared } = input
+  const set = Object.fromEntries(Object.entries(shared).filter(([, v]) => v !== undefined))
+  if (Object.keys(set).length > 0) {
+    const now = new Date()
+    await db
+      .insert(annotations)
+      .values({ fileId, caption: input.caption ?? null, description: input.description ?? null, tags: input.tags ?? [], updatedBy: userId, updatedAt: now })
+      .onConflictDoUpdate({ target: annotations.fileId, set: { ...set, updatedBy: userId, updatedAt: now } })
+  }
+  if (favorite === true) await db.insert(userFavorites).values({ userId, fileId }).onConflictDoNothing()
+  if (favorite === false) await db.delete(userFavorites).where(and(eq(userFavorites.userId, userId), eq(userFavorites.fileId, fileId)))
+  return getAnnotation(fileId, userId)
 }
 
 /**

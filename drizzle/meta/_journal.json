@@ -22,6 +22,27 @@
       "when": 1794245161426,
       "tag": "0002_folder_access",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1794736467659,
+      "tag": "0003_ttl_store",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1794738277591,
+      "tag": "0004_v3_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1794739418206,
+      "tag": "0005_session_version",
+      "breakpoints": true
     }
   ]
 }

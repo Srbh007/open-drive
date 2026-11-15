@@ -3,11 +3,11 @@ import { defineRoute, UuidParam } from '@/server/api/route'
 import { revokeApiKey, updateApiKey, UpdateKeySchema } from '@/server/services/api-keys'
 import { writeAudit } from '@/server/audit'
 
-export const PATCH = defineRoute({ auth: 'session', role: 'admin', params: UuidParam, body: UpdateKeySchema, handler: ({ params, body }) => updateApiKey(params.id, body) })
+export const PATCH = defineRoute({ auth: 'session', role: 'owner', params: UuidParam, body: UpdateKeySchema, handler: ({ params, body }) => updateApiKey(params.id, body) })
 
 export const DELETE = defineRoute({
   auth: 'session',
-  role: 'admin',
+  role: 'owner',
   params: UuidParam,
   handler: async ({ actor, params }) => {
     await revokeApiKey(params.id)

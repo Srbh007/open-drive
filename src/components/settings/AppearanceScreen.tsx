@@ -8,7 +8,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { FolderIcon } from "@/components/explorer/icons/FileTypeIcon"
-import { isAdminRole, useMe } from "@/components/explorer/use-explorer-data"
+import { isOwnerRole, useMe } from "@/components/explorer/use-explorer-data"
 import { api, errorMessage } from "@/lib/api-client"
 import { API } from "@/lib/api-routes"
 import { cn } from "@/lib/utils"
@@ -66,7 +66,7 @@ export function AppearanceScreen() {
   const qc = useQueryClient()
   const { theme, setTheme } = useTheme()
   const { data: me } = useMe()
-  const admin = isAdminRole(me?.role)
+  const admin = isOwnerRole(me?.role)
   const saved = useQuery({ queryKey: ["appearance"], queryFn: () => api.get<Editor>(API.appearance), enabled: admin, staleTime: 60_000 })
   const [draft, setDraft] = React.useState<Appearance | null>(null)
   const [saving, setSaving] = React.useState(false)
@@ -107,7 +107,7 @@ export function AppearanceScreen() {
         <section aria-labelledby="brand-title" className="flex flex-col gap-4">
           <div>
             <h2 id="brand-title" className="font-semibold">Platform look (everyone)</h2>
-            <p className="text-sm text-muted-foreground">Colours, font and corners for all members. Only the owner and admins can change this.</p>
+            <p className="text-sm text-muted-foreground">Colours, font and corners for all members. Only the owner can change this.</p>
           </div>
           {saved.isError ? (
             <p className="text-sm text-danger">Couldn&apos;t load the current look. {errorMessage(saved.error)}</p>

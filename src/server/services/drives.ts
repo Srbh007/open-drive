@@ -1,4 +1,5 @@
-// Purpose: connected Drive accounts — list, connect via OAuth, relabel, disconnect, dashboard totals (prd F2, F9).
+// Purpose: connected Drive accounts — list, connect via OAuth (every user connects their own), relabel, disconnect,
+// dashboard totals (prd F2, F9; docs/spec-v3-access.md §8). The person who connects a Drive owns it.
 import 'server-only'
 import { randomBytes, createHash } from 'node:crypto'
 import { and, desc, eq, inArray } from 'drizzle-orm'
@@ -7,11 +8,12 @@ import { db } from '@/server/db'
 import { driveAccounts, files, syncState } from '@/server/db/schema'
 import { AppError } from '@/server/api/errors'
 import type { UserRow } from '@/server/api/actor'
-import { accessibleDriveIds, userScope, visibleFilesSql } from '@/server/access'
+import { accessibleDriveIds, assertDriveManager, userScope, visibleFilesSql } from '@/server/access'
 import { encrypt, decrypt } from '@/server/crypto'
 import { writeAudit } from '@/server/audit'
 import { log } from '@/server/log'
 import { exchangeCode, getDriveAbout, getGoogleProfile, getRootFolderId, revokeToken } from '@/server/google/oauth'
+import { forgetAccessToken } from '@/server/google/tokens'
 import { toFileItems } from '@/server/services/items'
 
 export const DRIVE_COLOR_COUNT = 8
@@ -58,7 +60,9 @@ export async function listDrivesForUser(user: UserRow) {
   })
 }
 
-export async function updateDrive(id: string, input: z.infer<typeof UpdateDriveSchema>) {
+/** Relabel or recolour; only the Drive's owner, their team admin, or the platform owner. */
+export async function updateDrive(actor: UserRow, id: string, input: z.infer<typeof UpdateDriveSchema>) {
+  await assertDriveManager(actor, id)
   const rows = await db
     .update(driveAccounts)
     .set({ ...(input.label ? { label: input.label } : {}), ...(input.color ? { color: `drive-${input.color}` } : {}) })
@@ -69,7 +73,9 @@ export async function updateDrive(id: string, input: z.infer<typeof UpdateDriveS
 }
 
 /** Revokes the token at Google (best effort) and drops the Drive with its whole index. */
-export async function disconnectDrive(id: string, actorId: string) {
+export async function disconnectDrive(actor: UserRow, id: string) {
+  await assertDriveManager(actor, id)
+  const actorId = actor.id
   const [account] = await db.select().from(driveAccounts).where(eq(driveAccounts.id, id)).limit(1)
   if (!account) throw new AppError('NOT_FOUND', 'Drive not found')
   try {
@@ -78,6 +84,7 @@ export async function disconnectDrive(id: string, actorId: string) {
     log.warn('Token revoke failed during disconnect', { driveId: id, err: String(err) })
   }
   await db.delete(driveAccounts).where(eq(driveAccounts.id, id))
+  await forgetAccessToken(id)
   await writeAudit('drive.disconnect', id, actorId)
   return { id }
 }
@@ -90,8 +97,12 @@ export function newConnectChallenge() {
   return { state, verifier, challenge }
 }
 
-/** Finishes OAuth: stores the encrypted refresh token and queues the first scan. */
-export async function completeDriveConnect(code: string, verifier: string, actorId: string) {
+/**
+ * Finishes OAuth: stores the encrypted refresh token and queues the first scan. Reconnecting a Google account that
+ * someone else already connected is refused (it would hand their Drive to the caller), except for the owner.
+ */
+export async function completeDriveConnect(code: string, verifier: string, actor: UserRow) {
+  const actorId = actor.id
   const tokens = await exchangeCode(code, verifier)
   if (!tokens.refresh_token) throw new AppError('UPSTREAM_ERROR', 'Google did not return offline access')
   const [profile, about, root] = await Promise.all([
@@ -99,6 +110,10 @@ export async function completeDriveConnect(code: string, verifier: string, actor
     getDriveAbout(tokens.access_token),
     getRootFolderId(tokens.access_token),
   ])
+  const [existing] = await db.select({ createdBy: driveAccounts.createdBy }).from(driveAccounts).where(eq(driveAccounts.googleSub, profile.sub)).limit(1)
+  if (existing && existing.createdBy && existing.createdBy !== actorId && actor.role !== 'owner') {
+    throw new AppError('CONFLICT', 'This Google account is already connected by someone else')
+  }
   const count = (await db.select({ id: driveAccounts.id }).from(driveAccounts)).length
   const quotaUsed = parseInt(about.storageQuota?.usage || '0', 10)
   const quotaTotal = about.storageQuota?.limit ? parseInt(about.storageQuota.limit, 10) : null

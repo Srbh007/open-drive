@@ -152,7 +152,7 @@ export async function createShareLinksBulk(user: UserRow, input: z.infer<typeof 
 }
 
 export async function listShareLinks(user: UserRow) {
-  const isManager = user.role === 'owner' || user.role === 'admin'
+  const isManager = user.role === 'owner'
   const rows = await db
     .select({ link: links, name: files.name, title: files.title, mimeType: files.mimeType, driveColor: driveAccounts.color })
     .from(links)
@@ -180,7 +180,7 @@ async function manageableLink(user: UserRow, slug: string): Promise<LinkRow> {
   if (!SLUG_PATTERN.test(slug)) throw new AppError('NOT_FOUND', 'Link not found')
   const [link] = await db.select().from(links).where(eq(links.slug, slug)).limit(1)
   if (!link || link.revokedAt) throw new AppError('NOT_FOUND', 'Link not found')
-  const isManager = user.role === 'owner' || user.role === 'admin'
+  const isManager = user.role === 'owner'
   if (!isManager && link.createdBy !== user.id) throw new AppError('FORBIDDEN', 'You can only change your own links')
   return link
 }

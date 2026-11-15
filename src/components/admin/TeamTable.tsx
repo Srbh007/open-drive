@@ -1,6 +1,8 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { isOwnerRole, useMe } from "@/components/explorer/use-explorer-data"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -22,32 +24,24 @@ type User = {
   email: string
   image: string | null
   status: "pending" | "approved" | "suspended"
-  role: "viewer" | "editor" | "admin" | "owner"
+  role: "user" | "admin" | "owner"
   createdAt: string
+  teams: { id: string; name: string }[]
 }
 
 export function TeamTable() {
-  const [users, setUsers] = useState<User[]>([])
-  const [loading, setLoading] = useState(true)
+  const qc = useQueryClient()
+  const { data: me } = useMe()
+  const isOwner = isOwnerRole(me?.role)
   const [selectedUser, setSelectedUser] = useState<string | null>(null)
-
-  useEffect(() => {
-    async function fetchUsers() {
-      try {
-        setUsers(await api.get<User[]>(API.adminUsers))
-      } catch (err) {
-        toast.error("Error fetching users", { description: errorMessage(err) })
-      } finally {
-        setLoading(false)
-      }
-    }
-    fetchUsers()
-  }, [])
+  const usersQuery = useQuery({ queryKey: ["admin-users"], queryFn: () => api.get<User[]>(API.adminUsers), staleTime: 30_000 })
+  const users = usersQuery.data ?? []
+  const loading = usersQuery.isLoading
 
   async function updateUser(id: string, updates: Partial<Pick<User, "status" | "role">>) {
     try {
       const updated = await api.patch<User>(API.adminUser(id), updates)
-      setUsers(prev => prev.map(u => (u.id === id ? updated : u)))
+      qc.setQueryData<User[]>(["admin-users"], prev => prev?.map(u => (u.id === id ? { ...u, ...updated } : u)))
       toast.success("User updated")
     } catch (err) {
       toast.error("Error", { description: errorMessage(err) })
@@ -58,6 +52,7 @@ export function TeamTable() {
   const members = users.filter(u => u.status !== "pending")
 
   if (loading) return <div>Loading...</div>
+  if (usersQuery.isError) return <p role="alert" className="text-sm text-danger">{errorMessage(usersQuery.error)}</p>
 
   return (
     <Tabs defaultValue="members" className="w-full">
@@ -75,6 +70,7 @@ export function TeamTable() {
             <TableRow>
               <TableHead>User</TableHead>
               <TableHead>Role</TableHead>
+              <TableHead>Teams</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
@@ -95,11 +91,13 @@ export function TeamTable() {
                 <TableCell>
                   {user.role === "owner" ? (
                     <Badge variant="outline">Owner</Badge>
+                  ) : !isOwner ? (
+                    <Badge variant="outline">{user.role === "admin" ? "Admin" : "User"}</Badge>
                   ) : (
                     <Select
                       value={user.role /* controlled: a failed PATCH leaves the saved role on screen */}
                       onValueChange={(val) => {
-                        // the Select only offers viewer/editor/admin
+                        // the Select only offers user/admin
                         updateUser(user.id, { role: val as User["role"] })
                       }}
                     >
@@ -107,13 +105,13 @@ export function TeamTable() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="viewer">Viewer</SelectItem>
-                        <SelectItem value="editor">Editor</SelectItem>
+                        <SelectItem value="user">User</SelectItem>
                         <SelectItem value="admin">Admin</SelectItem>
                       </SelectContent>
                     </Select>
                   )}
                 </TableCell>
+                <TableCell className="text-sm text-muted-foreground">{user.teams.map(t => t.name).join(", ") || "-"}</TableCell>
                 <TableCell>
                   {user.status === "suspended" ? (
                     <Badge variant="destructive">Suspended</Badge>
@@ -136,7 +134,7 @@ export function TeamTable() {
             ))}
             {members.length === 0 && (
               <TableRow>
-                <TableCell colSpan={4} className="text-center">No members found</TableCell>
+                <TableCell colSpan={5} className="text-center">No members found</TableCell>
               </TableRow>
             )}
           </TableBody>

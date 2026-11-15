@@ -2,4 +2,4 @@
 import { defineRoute, UuidParam } from '@/server/api/route'
 import { deleteWebhook } from '@/server/services/webhooks'
 
-export const DELETE = defineRoute({ auth: 'either', scope: 'webhooks:manage', role: 'admin', params: UuidParam, handler: ({ actor, params }) => deleteWebhook(actor, params.id) })
+export const DELETE = defineRoute({ auth: 'either', scope: 'webhooks:manage', role: 'owner', params: UuidParam, handler: ({ actor, params }) => deleteWebhook(actor, params.id) })

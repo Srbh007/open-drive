@@ -1,9 +1,10 @@
 // Purpose: the single place that decides whether an actor may read or change a Drive, file or folder
-// (whole-Drive grants, per-folder grants for people — prd F3/F24 — and folder scope for API keys).
+// (own Drives, team Drives for admins, whole-Drive and per-folder grants — docs/spec-v3-access.md §3 — and folder
+// scope for API keys). Roles never grant edit rights on their own; only the owner role reaches everything.
 import 'server-only';
 import { and, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { db } from '@/server/db';
-import { driveAccounts, files, userDriveAccess, userFolderAccess } from '@/server/db/schema';
+import { driveAccounts, files, teamMembers, teams, userDriveAccess, userFolderAccess, users } from '@/server/db/schema';
 import { AppError } from '@/server/api/errors';
 import type { Actor, UserRow } from '@/server/api/actor';
 import { ancestorsOf, descendantFolderIdsSql, isWithinFolders } from '@/server/folder-scope';
@@ -13,22 +14,54 @@ export type FileRow = typeof files.$inferSelect;
 export type Need = 'read' | 'write';
 
 export type FolderGrant = { folderId: string; driveId: string; providerFileId: string; canEdit: boolean };
-/** What a user may reach. `all` = owner/admin. `drives` = whole Drives (id → can edit). `folders` = folder grants. */
+/** What a user may reach. `all` = owner. `drives` = whole Drives (id → can edit). `folders` = folder grants. */
 export type UserScope = { all: boolean; drives: Map<string, boolean>; folders: FolderGrant[] };
 
-function isManager(user: UserRow): boolean {
-  return user.role === 'owner' || user.role === 'admin';
+function isOwner(user: UserRow): boolean {
+  return user.role === 'owner';
 }
 
-/** The user's grants, loaded once per API request (request cache); edit rights are capped by role. */
+/** Members of every team this admin leads who are still plain users (a member promoted to admin drops out). */
+export function ledUserIds(user: UserRow): Promise<Set<string>> {
+  return requestMemo(`led:${user.id}`, async () => {
+    if (user.role !== 'admin') return new Set<string>();
+    const rows = await db
+      .selectDistinct({ id: teamMembers.userId })
+      .from(teamMembers)
+      .innerJoin(teams, eq(teams.id, teamMembers.teamId))
+      .innerJoin(users, eq(users.id, teamMembers.userId))
+      .where(and(eq(teams.adminId, user.id), eq(users.role, 'user')));
+    return new Set(rows.map((r) => r.id));
+  });
+}
+
+/**
+ * Drives this person manages (relabel, disconnect, grant to others): Drives they connected and, for an admin,
+ * Drives connected by members of the teams they lead. The owner manages every Drive.
+ */
+export function manageableDriveIds(user: UserRow): Promise<string[] | 'all'> {
+  return requestMemo(`manage:${user.id}`, async () => {
+    if (isOwner(user)) return 'all' as const;
+    const creators = [user.id, ...(await ledUserIds(user))];
+    const rows = await db.select({ id: driveAccounts.id }).from(driveAccounts).where(inArray(driveAccounts.createdBy, creators));
+    return rows.map((r) => r.id);
+  });
+}
+
+export async function assertDriveManager(user: UserRow, driveAccountId: string): Promise<void> {
+  const ids = await manageableDriveIds(user);
+  if (ids !== 'all' && !ids.includes(driveAccountId)) throw new AppError('FORBIDDEN', 'You cannot manage this Drive');
+}
+
+/** The user's reach, loaded once per API request (request cache): managed Drives (write) plus grants. */
 export function userScope(user: UserRow): Promise<UserScope> {
   return requestMemo(`scope:${user.id}`, () => loadScope(user));
 }
 
 async function loadScope(user: UserRow): Promise<UserScope> {
-  if (isManager(user)) return { all: true, drives: new Map(), folders: [] };
-  const canEditRole = user.role === 'editor';
-  const [driveRows, folderRows] = await Promise.all([
+  if (isOwner(user)) return { all: true, drives: new Map(), folders: [] };
+  const [managed, driveRows, folderRows] = await Promise.all([
+    manageableDriveIds(user),
     db.select({ driveId: userDriveAccess.driveAccountId, canEdit: userDriveAccess.canEdit }).from(userDriveAccess).where(eq(userDriveAccess.userId, user.id)),
     db
       .select({ folderId: userFolderAccess.folderId, canEdit: userFolderAccess.canEdit, driveId: files.driveAccountId, providerFileId: files.providerFileId })
@@ -36,17 +69,15 @@ async function loadScope(user: UserRow): Promise<UserScope> {
       .innerJoin(files, and(eq(files.id, userFolderAccess.folderId), eq(files.trashed, false), eq(files.isFolder, true)))
       .where(eq(userFolderAccess.userId, user.id)),
   ]);
-  return {
-    all: false,
-    drives: new Map(driveRows.map((r) => [r.driveId, canEditRole && r.canEdit])),
-    folders: folderRows.map((r) => ({ ...r, canEdit: canEditRole && r.canEdit })),
-  };
+  const drives = new Map<string, boolean>(driveRows.map((r) => [r.driveId, r.canEdit]));
+  // Managed Drives (own + team) are always writable; this wins over a read-only grant on the same Drive.
+  for (const id of managed === 'all' ? [] : managed) drives.set(id, true);
+  return { all: false, drives, folders: folderRows };
 }
 
 /** Whole-Drive access for Drive-level actions (Drive root, new top-level folder, uploads to the root). */
 export async function assertDriveAccess(user: UserRow, driveAccountId: string, need: Need = 'read'): Promise<void> {
-  if (isManager(user)) return;
-  if (need === 'write' && user.role === 'viewer') throw new AppError('FORBIDDEN', 'Edit rights required');
+  if (isOwner(user)) return;
   const scope = await userScope(user);
   const canEdit = scope.drives.get(driveAccountId);
   if (canEdit === undefined) throw new AppError('FORBIDDEN', 'No access to this Drive');
@@ -123,7 +154,6 @@ export async function loadFileForActor(
   if (opts.folder === false && row.file.isFolder) throw new AppError('UNPROCESSABLE', 'This is a folder, not a file');
 
   if (actor.kind === 'user') {
-    if (need === 'write' && actor.user.role === 'viewer') throw new AppError('FORBIDDEN', 'Edit rights required');
     await assertRowAccess(actor.user, row.file, need);
   } else if (!(await isWithinFolders(row.file, actor.key.folderIds))) {
     throw new AppError('FORBIDDEN', 'This API key cannot reach this folder');

@@ -3,19 +3,21 @@ import { sql } from "drizzle-orm";
 import { pgTable, pgEnum, uuid, text, boolean, integer, bigint, bigserial, jsonb, timestamp, primaryKey, index, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const userStatus = pgEnum("user_status", ["pending", "approved", "suspended"]);
-export const userRole = pgEnum("user_role", ["viewer", "editor", "admin", "owner"]);
+export const userRole = pgEnum("user_role", ["user", "admin", "owner"]);
 export const linkKind = pgEnum("link_kind", ["edit", "view", "image", "raw"]);
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
-  googleSub: text("google_sub").notNull(),
+  googleSub: text("google_sub"), // null for password-only accounts
   email: text("email").notNull(),
   name: text("name").notNull(),
   image: text("image"),
   status: userStatus("status").notNull().default("pending"),
-  role: userRole("role").notNull().default("viewer"),
+  role: userRole("role").notNull().default("user"),
   approvedBy: uuid("approved_by"),
   approvedAt: timestamp("approved_at", { withTimezone: true }),
+  // Raised when a password changes or Google is linked: every older session token stops working.
+  sessionVersion: integer("session_version").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex().on(t.googleSub), uniqueIndex().on(t.email), index().on(t.status)]);
 
@@ -33,7 +35,7 @@ export const driveAccounts = pgTable("drive_accounts", {
   lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
   createdBy: uuid("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [uniqueIndex().on(t.googleSub)]);
+}, (t) => [uniqueIndex().on(t.googleSub), index().on(t.createdBy)]);
 
 export const userDriveAccess = pgTable("user_drive_access", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -83,7 +85,6 @@ export const annotations = pgTable("annotations", {
   caption: text("caption"),
   description: text("description"),
   tags: text("tags").array().notNull().default([]),
-  favorite: boolean("favorite").notNull().default(false),
   updatedBy: uuid("updated_by").references(() => users.id),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -227,3 +228,45 @@ export const driveWatchChannels = pgTable("drive_watch_channels", {
   tokenHash: text("token_hash").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 }, (t) => [uniqueIndex().on(t.channelId), index().on(t.expiresAt)]);
+
+// TTL store (replaces Upstash): short-lived values and rate-limit windows. UNLOGGED in the migration.
+export const cacheEntries = pgTable("cache_entries", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (t) => [index().on(t.expiresAt)]);
+
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull(),
+  resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+}, (t) => [index().on(t.resetAt)]);
+
+// v3 access model (docs/spec-v3-access.md): teams led by one admin; a user may be in several teams.
+export const teams = pgTable("teams", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  adminId: uuid("admin_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index().on(t.adminId)]);
+
+export const teamMembers = pgTable("team_members", {
+  teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  addedBy: uuid("added_by").references(() => users.id, { onDelete: "set null" }),
+  addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.teamId, t.userId] }), index().on(t.userId)]);
+
+// Email + password sign-in (scrypt hash, src/server/password.ts); one row per account that has a password.
+export const userCredentials = pgTable("user_credentials", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  passwordHash: text("password_hash").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Personal stars (captions and tags in annotations stay shared).
+export const userFavorites = pgTable("user_favorites", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  fileId: uuid("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.userId, t.fileId] }), index().on(t.fileId)]);

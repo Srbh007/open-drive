@@ -4,4 +4,4 @@ import { AppearanceSchema, appearanceForEditor, saveAppearance } from '@/server/
 
 export const GET = defineRoute({ auth: 'session', handler: () => appearanceForEditor() })
 
-export const PUT = defineRoute({ auth: 'session', role: 'admin', body: AppearanceSchema, handler: ({ actor, body }) => saveAppearance(actor.user.id, body) })
+export const PUT = defineRoute({ auth: 'session', role: 'owner', body: AppearanceSchema, handler: ({ actor, body }) => saveAppearance(actor.user.id, body) })

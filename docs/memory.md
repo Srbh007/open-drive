@@ -4,6 +4,10 @@ Newest entries on top. Add a line the same day you learn something.
 
 ## Decisions
 
+- 2026-11-15 · Upstash Redis removed (OD-130): TTL store = process memory over Postgres UNLOGGED tables `cache_entries` (Google access tokens, encrypted, single-flight refresh) and `rate_limits` (fixed window, one atomic upsert; over-limit keys refused from memory). A delete only reaches other instances' memory when their entry expires · why: owner request; one less service and network hop · by: owner
+- 2026-11-15 · Vercel functions pinned to `bom1` (Mumbai) next to Supabase `ap-south-1` · why: default `iad1` added ~200 ms per DB round trip, ~5 trips per request · by: owner review
+- 2026-11-15 · v3.0 target model: roles user/admin/owner only, teams led by one admin, every user connects own Drives, email+password and Google on one account, owner addresses in `OWNER_EMAILS` (2 addresses) get owner on first sign-in — server-only (plan in task.md) · by: owner
+
 - 2026-11-10 · Instant open = preload on intent (hover 150 ms, selection, idle look-ahead, viewer neighbours) + short private browser caching + PDF.js range loading; no service-worker file cache yet (optional later) · by: CEO/CTO
 - 2026-11-10 · Owner identity is enforced only server-side (`isOwnerEmail` in auth.ts); pages never reference OWNER_EMAIL; owner cannot be demoted/suspended/removed; no 2FA · by: CEO
 - 2026-11-10 · Bulk share copies `name<TAB>link` rows (paste into sheets = two columns); a links-only variant was dropped as redundant · by: CTO

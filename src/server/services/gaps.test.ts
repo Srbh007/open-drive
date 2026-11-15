@@ -28,7 +28,7 @@ beforeEach(async () => {
 })
 
 describe('API gaps closed for the Explorer UI', () => {
-  it('reports canEdit per Drive and per role', async () => {
+  it('reports canEdit per Drive and per grant', async () => {
     expect((await listDrivesForUser(s.owner)).every((d) => d.canEdit)).toBe(true)
     expect((await listDrivesForUser(s.editor)).map((d) => d.canEdit)).toEqual([true])
     expect((await listDrivesForUser(s.viewer)).map((d) => d.canEdit)).toEqual([false])

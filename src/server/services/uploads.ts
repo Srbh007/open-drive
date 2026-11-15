@@ -45,7 +45,6 @@ export const DirectSessionSchema = z.object({
 export async function createDirectSession(user: UserRow, body: z.infer<typeof DirectSessionSchema>) {
   // Into a folder: edit rights there (Drive or folder grant). Into the Drive root: whole-Drive edit rights.
   if (!body.folderId && !body.replaceFileId) await assertDriveAccess(user, body.driveAccountId, 'write')
-  if (user.role === 'viewer') throw new AppError('FORBIDDEN', 'Edit rights required')
   const input = await parseUploadInput(body, false)
   const drive = await activeDrive(body.driveAccountId, input.size)
   const actor: Actor = { kind: 'user', user }

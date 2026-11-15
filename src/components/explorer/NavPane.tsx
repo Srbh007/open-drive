@@ -28,7 +28,7 @@ const PINNED: NavLink[] = [
 ]
 const ADMIN: NavLink[] = [
   { href: "/team", label: "Team", icon: Users, admin: true },
-  { href: "/settings", label: "Settings", icon: Settings, admin: true },
+  { href: "/settings", label: "Settings", icon: Settings },
 ]
 
 function isActive(pathname: string, href: string): boolean {
@@ -99,12 +99,8 @@ export function NavPane({ location }: { location: ExplorerLocation }) {
         <ul className="mt-1">{PINNED.map((l) => <LinkRow key={l.href} link={l} pathname={pathname} />)}</ul>
         <hr className="my-2 border-border" />
         <ThisPc location={location} pathname={pathname} />
-        {admin && (
-          <>
-            <hr className="my-2 border-border" />
-            <ul>{ADMIN.map((l) => <LinkRow key={l.href} link={l} pathname={pathname} />)}</ul>
-          </>
-        )}
+        <hr className="my-2 border-border" />
+        <ul>{ADMIN.filter((l) => !l.admin || admin).map((l) => <LinkRow key={l.href} link={l} pathname={pathname} />)}</ul>
         <div className="mt-auto pt-2">
           <button
             type="button"

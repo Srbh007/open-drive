@@ -9,7 +9,7 @@ import { files } from '@/server/db/schema'
 let db: TestDb
 let sessionUserId: string | null = null
 vi.mock('@/server/db', () => ({ db: lazyDb(() => db) }))
-vi.mock('@/server/auth', () => ({ auth: vi.fn(async () => (sessionUserId ? { user: { id: sessionUserId } } : null)) }))
+vi.mock('@/server/auth', () => ({ auth: vi.fn(async () => (sessionUserId ? { user: { id: sessionUserId, sv: 0 } } : null)) }))
 vi.mock('@/server/google/tokens', () => ({ getAccessToken: vi.fn(async () => 'google-token') }))
 vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://drive.example.com')
 

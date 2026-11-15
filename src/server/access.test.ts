@@ -60,7 +60,7 @@ describe('user access', () => {
     expect(await accessibleDriveIds(s.viewer)).toEqual([s.driveA.id])
   })
 
-  it('viewer can read but not write; editor with can_edit can write', async () => {
+  it('a read-only grant can read but not write; a can_edit grant can write', async () => {
     await expect(assertDriveAccess(s.viewer, s.driveA.id, 'read')).resolves.toBeUndefined()
     await expect(assertDriveAccess(s.viewer, s.driveA.id, 'write')).rejects.toMatchObject({ status: 403 })
     await expect(assertDriveAccess(s.viewer, s.driveB.id, 'read')).rejects.toMatchObject({ status: 403 })

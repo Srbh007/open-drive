@@ -29,8 +29,6 @@ export default defineConfig({
       NEXT_PUBLIC_APP_URL: 'http://localhost:3000',
       DOWNLOAD_SIGNING_KEY: 'e2e-download-signing-key-000000000000',
       API_KEY_PEPPER: 'e2e-pepper-000000000000000000000000000',
-      UPSTASH_REDIS_REST_URL: 'https://example.invalid',
-      UPSTASH_REDIS_REST_TOKEN: 'x',
     },
     url: 'http://localhost:3000',
     reuseExistingServer: !process.env.CI,

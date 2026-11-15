@@ -6,7 +6,7 @@ export const GET = defineRoute({
   auth: 'session',
   role: 'admin',
   params: UuidParam,
-  handler: ({ params }) => getDriveAccess(params.id),
+  handler: ({ actor, params }) => getDriveAccess(actor.user, params.id),
 })
 
 export const PUT = defineRoute({
@@ -14,5 +14,5 @@ export const PUT = defineRoute({
   role: 'admin',
   params: UuidParam,
   body: DriveAccessListSchema,
-  handler: ({ actor, params, body }) => setDriveAccess(actor.user.id, params.id, body),
+  handler: ({ actor, params, body }) => setDriveAccess(actor.user, params.id, body),
 })

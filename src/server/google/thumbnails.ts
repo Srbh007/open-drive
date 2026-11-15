@@ -28,7 +28,7 @@ export async function fetchThumbnail(file: FileRow, size: keyof typeof SIZES, re
 
   const bytes = await fetch(thumbnailLink.replace(/=s\d+$/, `=s${SIZES[size]}`), { headers: { Authorization: `Bearer ${token}` }, signal: req.signal })
   if (!bytes.ok || !bytes.body) throw new AppError('UPSTREAM_ERROR', 'Google Drive did not return a thumbnail')
-  const headers = new Headers({ 'content-type': bytes.headers.get('content-type') ?? 'image/jpeg', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' })
+  const headers = new Headers({ 'content-type': bytes.headers.get('content-type') ?? 'image/jpeg', 'cache-control': file.version ? 'private, max-age=604800' : 'private, max-age=86400', 'x-content-type-options': 'nosniff' })
   if (etag) headers.set('etag', etag)
   return new Response(bytes.body, { status: 200, headers })
 }

@@ -17,26 +17,28 @@ const ROOT = path.resolve(__dirname, '..')
 const NEXT_BIN = path.join(ROOT, 'node_modules', 'next', 'dist', 'bin', 'next')
 // Outside the repo and without spaces: Postgres' initdb on Windows fails in paths like "open drive".
 const DATA_DIR = process.env.DEMO_DB_DIR ?? path.join(os.homedir(), '.opendrive-demo-db')
-const OWNER_EMAIL = process.env.OWNER_EMAIL ?? 'sharmasaurabh2604@gmail.com'
+const OWNER_EMAILS = process.env.OWNER_EMAILS ?? 'sharmasaurabh2604@gmail.com,saurabh.electroglobal@gmail.com'
+const [OWNER_EMAIL] = OWNER_EMAILS.split(',')
 const FOLDER = 'application/vnd.google-apps.folder'
 
 type Db = ReturnType<typeof drizzle<typeof schema>>
 
 async function seed(db: Db) {
-  const [owner, editor, ravi] = await db
+  const [owner, editor, ravi, , admin] = await db
     .insert(schema.users)
     .values([
       { googleSub: 'demo-owner', email: OWNER_EMAIL, name: 'Saurabh Sharma', status: 'approved', role: 'owner' },
-      { googleSub: 'demo-editor', email: 'editor.demo@example.com', name: 'Priya (Editor)', status: 'approved', role: 'editor' },
-      { googleSub: 'demo-folder', email: 'ravi.freelancer@example.com', name: 'Ravi (Folder access)', status: 'approved', role: 'editor' },
-      { googleSub: 'demo-pending', email: 'new.member@example.com', name: 'New Member', status: 'pending', role: 'viewer' },
+      { googleSub: 'demo-editor', email: 'editor.demo@example.com', name: 'Priya (Editor)', status: 'approved', role: 'user' },
+      { googleSub: 'demo-folder', email: 'ravi.freelancer@example.com', name: 'Ravi (Folder access)', status: 'approved', role: 'user' },
+      { googleSub: 'demo-pending', email: 'new.member@example.com', name: 'New Member', status: 'pending', role: 'user' },
+      { googleSub: 'demo-admin', email: 'admin.demo@example.com', name: 'Anita (Team admin)', status: 'approved', role: 'admin' },
     ])
     .returning()
 
   const drives = await db
     .insert(schema.driveAccounts)
     .values([
-      { googleSub: 'demo-d1', email: 'marketing@electroglobal.in', label: 'Marketing', color: 'drive-1', rootFolderId: 'root1', refreshTokenEnc: 'demo', quotaUsed: 182e9, quotaTotal: 2e12, lastSyncedAt: new Date() },
+      { googleSub: 'demo-d1', email: 'marketing@electroglobal.in', label: 'Marketing', createdBy: editor.id, color: 'drive-1', rootFolderId: 'root1', refreshTokenEnc: 'demo', quotaUsed: 182e9, quotaTotal: 2e12, lastSyncedAt: new Date() },
       { googleSub: 'demo-d2', email: 'products@electroglobal.in', label: 'Product Images', color: 'drive-6', rootFolderId: 'root2', refreshTokenEnc: 'demo', quotaUsed: 13.4e9, quotaTotal: 15e9, lastSyncedAt: new Date() },
       { googleSub: 'demo-d3', email: 'accounts@electroglobal.in', label: 'Accounts', color: 'drive-3', rootFolderId: 'root3', refreshTokenEnc: 'demo', quotaUsed: 4.1e9, quotaTotal: 15e9, lastSyncedAt: new Date() },
     ])
@@ -90,7 +92,11 @@ async function seed(db: Db) {
     { userId: editor.id, driveAccountId: prod.id, canEdit: false },
   ])
   await db.insert(schema.userFolderAccess).values({ userId: ravi.id, folderId: ready.id, canEdit: true, grantedBy: owner.id })
-  await db.insert(schema.annotations).values({ fileId: readyFiles[1].id, caption: 'Diwali offer post', tags: ['diwali', 'instagram'], favorite: true })
+  await db.insert(schema.annotations).values({ fileId: readyFiles[1].id, caption: 'Diwali offer post', tags: ['diwali', 'instagram'] })
+  await db.insert(schema.userFavorites).values({ userId: owner.id, fileId: readyFiles[1].id })
+  // Team: Anita leads Marketing team with Priya, so Anita sees and edits the Drive Priya connected.
+  const [team] = await db.insert(schema.teams).values({ name: 'Marketing team', adminId: admin.id }).returning()
+  await db.insert(schema.teamMembers).values({ teamId: team.id, userId: editor.id, addedBy: owner.id })
 
   // Links: one public raw link per kind so the Links page and URLs can be seen.
   await db.insert(schema.links).values([
@@ -108,7 +114,7 @@ function demoEnv(url: string): Record<string, string> {
     DEMO_LOGIN: '1',
     DATABASE_URL: url,
     NEXT_PUBLIC_APP_URL: `http://localhost:${APP_PORT}`,
-    OWNER_EMAIL,
+    OWNER_EMAILS,
     AUTH_SECRET: 'local-demo-only-auth-secret-0000000000000',
     AUTH_TRUST_HOST: 'true',
     AUTH_GOOGLE_ID: 'not-configured',
@@ -117,8 +123,6 @@ function demoEnv(url: string): Record<string, string> {
     API_KEY_PEPPER: 'local-demo-pepper-000000000000000000000000',
     DOWNLOAD_SIGNING_KEY: 'local-demo-signing-key-00000000000000000000',
     CRON_SECRET: 'local-demo-cron-secret',
-    UPSTASH_REDIS_REST_URL: 'https://not-configured.invalid',
-    UPSTASH_REDIS_REST_TOKEN: 'not-configured',
   }
 }
 
