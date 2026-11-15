@@ -7,11 +7,16 @@ const envSchema = z.object({
   AUTH_GOOGLE_SECRET: z.string().min(1),
   DATABASE_URL: z.string().url(),
   DATABASE_URL_DIRECT: z.string().url().optional(),
-  UPSTASH_REDIS_REST_URL: z.string().url(),
-  UPSTASH_REDIS_REST_TOKEN: z.string().min(1),
   ENCRYPTION_KEY: z.string().min(1),
   CRON_SECRET: z.string().min(16),
-  OWNER_EMAIL: z.string().email(),
+  // Comma-separated owner addresses (docs/spec-v3-access.md §7); compared lower-cased, server-side only.
+  // Kept a string so SKIP_ENV_VALIDATION builds see the same type; parsed by isOwnerEmail() in src/server/owner.ts.
+  OWNER_EMAILS: z
+    .string()
+    .refine((v) => {
+      const list = v.split(",").map((e) => e.trim()).filter(Boolean);
+      return list.length > 0 && list.every((e) => z.string().email().safeParse(e).success);
+    }, "OWNER_EMAILS must be a comma-separated list of emails"),
   NEXT_PUBLIC_APP_URL: z.string().url(),
   API_KEY_PEPPER: z.string().min(32),
   DOWNLOAD_SIGNING_KEY: z.string().min(32),

@@ -4,7 +4,7 @@ import { AppearanceScreen } from "@/components/settings/AppearanceScreen"
 
 export default function AppearancePage() {
   return (
-    <SettingsFrame title="Settings" adminOnly={false}>
+    <SettingsFrame title="Settings" need="user">
       <AppearanceScreen />
     </SettingsFrame>
   )

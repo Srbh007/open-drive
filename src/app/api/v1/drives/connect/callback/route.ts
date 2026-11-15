@@ -15,7 +15,7 @@ function sameState(a: string, b: string): boolean {
 
 export const GET = defineRoute({
   auth: 'session',
-  role: 'admin',
+ 
   query: Query,
   handler: async ({ req, actor, query }) => {
     const back = (status: string) => NextResponse.redirect(new URL('/settings?drive=' + status, req.url))
@@ -27,7 +27,7 @@ export const GET = defineRoute({
     store.delete('drive_connect_verifier')
     if (!saved || !verifier || !sameState(saved, query.state)) return back('error')
     try {
-      await completeDriveConnect(query.code, verifier, actor.user.id)
+      await completeDriveConnect(query.code, verifier, actor.user)
       return back('connected')
     } catch (err) {
       log.error('Drive connect failed', { err: err instanceof Error ? err.message : String(err) })

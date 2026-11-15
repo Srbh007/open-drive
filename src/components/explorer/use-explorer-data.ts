@@ -24,6 +24,10 @@ export function isAdminRole(role: CurrentUser["role"] | undefined): boolean {
   return role === "admin" || role === "owner"
 }
 
+export function isOwnerRole(role: CurrentUser["role"] | undefined): boolean {
+  return role === "owner"
+}
+
 export function useMe() {
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.get<CurrentUser>(API.me), staleTime: 5 * 60_000 })
 }

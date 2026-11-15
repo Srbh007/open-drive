@@ -9,7 +9,7 @@ export const GET = defineRoute({
   params: UuidParam,
   handler: async ({ actor, params }) => {
     await loadFileForActor(actor, params.id, 'read')
-    return getAnnotation(params.id)
+    return getAnnotation(params.id, actor.user.id)
   },
 })
 

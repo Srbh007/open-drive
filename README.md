@@ -5,7 +5,7 @@ Private Windows-Explorer-style portal for every company Google Drive, plus a ver
 - **What and why:** `docs/prd.md` · **How:** `docs/architecture.md` · **Rules:** `docs/rules.md` · **Look:** `docs/design.md` · **Speed:** `docs/performance.md` · **Plan:** `docs/task.md` · **Decisions:** `docs/memory.md`
 - **API contract for other systems:** `docs/openapi.json` (also served at `/api/v1/openapi.json`)
 
-Stack: Next.js 15 on Vercel · Supabase Postgres (database only) · Upstash Redis · Google Drive API. Files always stay in Google Drive.
+Stack: Next.js 15 on Vercel · Supabase Postgres (database only) · Google Drive API. Files always stay in Google Drive.
 
 ---
 
@@ -30,11 +30,8 @@ Stack: Next.js 15 on Vercel · Supabase Postgres (database only) · Upstash Redi
      - `https://<your-domain>/api/v1/drives/connect/callback`
 4. Copy the client id/secret → `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`.
 
-### 1.3 Upstash Redis
-Vercel → Storage → Marketplace → Upstash Redis (adds `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`).
-
-### 1.4 Secrets
-Fastest: `node scripts/setup-env.mjs` writes `.env.local` with every secret generated and lists the six account values still to paste (Google client id/secret, the two Supabase URLs, the two Upstash values).
+### 1.3 Secrets
+Fastest: `node scripts/setup-env.mjs` writes `.env.local` with every secret generated and lists the four account values still to paste (Google client id/secret, the two Supabase URLs).
 Or generate each by hand and keep them only in Vercel / `.env.local`:
 ```bash
 openssl rand -base64 32   # AUTH_SECRET
@@ -43,7 +40,7 @@ openssl rand -hex 32      # CRON_SECRET
 openssl rand -hex 32      # API_KEY_PEPPER
 openssl rand -hex 32      # DOWNLOAD_SIGNING_KEY
 ```
-`OWNER_EMAIL=sharmasaurabh2604@gmail.com` · `NEXT_PUBLIC_APP_URL=https://<your-domain>` (no trailing slash).
+`OWNER_EMAILS=sharmasaurabh2604@gmail.com,saurabh.electroglobal@gmail.com` (comma-separated) · `NEXT_PUBLIC_APP_URL=https://<your-domain>` (no trailing slash).
 The full list with comments is in `.env.example`.
 
 ### 1.5 Vercel
@@ -61,9 +58,9 @@ DATABASE_URL_DIRECT="postgres://...:5432/postgres" pnpm db:migrate
 ```
 
 ### 1.7 First sign-in
-1. Open the site, **Continue with Google** using `sharmasaurabh2604@gmail.com` → you are the **owner**, approved automatically.
+1. Open the site, **Continue with Google** using `sharmasaurabh2604@gmail.com` (or create an account with email and password for that address) → you are the **owner**, approved automatically.
 2. **Settings → Drives → Connect Drive** for each Google account (sign in to that account in the Google window). Each one appears under **This PC** as a disk; the first scan runs in the background (big Drives take a few cron runs).
-3. Team members sign in → they wait on "Waiting for approval" → **Team** → approve, set role, tick **Can see / Can edit** per Drive.
+3. Team members sign in → they wait on "Waiting for approval" → **Team** → approve, add them to a team (team leads become **admin**), tick **Can see / Can edit** per Drive.
 
 ### 1.8 Connect EG Automation
 1. In a Drive, create a `Social Content` folder → right-click → **Set up social folders** (creates Inbox / Ready / Published / AI Generated).
@@ -85,7 +82,7 @@ This starts a real Postgres on your PC with demo Drives, folders, files, people 
 | Button | What you see |
 |---|---|
 | Owner | Everything: all Drives, Team (approve people, Drive + folder access), Settings incl. Appearance, API keys, Webhooks |
-| Editor (whole Drives) | Marketing (edit) and Product Images (view only) |
+| User (whole Drives) | Marketing (edit) and Product Images (view only) |
 | Folder access only (Ravi) | Only `Marketing › Social Content › Ready`; nothing else exists for him |
 | New member | "Waiting for approval" until the owner approves |
 
@@ -113,7 +110,7 @@ Node **22.15+** is required (older 22.x fails the test runner). Tests use an in-
 |---|---|
 | Give anyone a direct file URL (jpg, mp3, mp4, csv, xlsx, pdf…) | Select the file → **Share ▾ → Copy raw link** → `https://<domain>/r/<code>/<file-name.ext>`. Revoke it on the **Links** page. |
 | Links for many files at once (for a sheet) | Select files (Ctrl/Shift-click or Ctrl+A) → **Share ▾ → Copy edit/raw/image links for N files** → paste into Google Sheets/Excel: names and links fill two columns |
-| Change colours, font, corners for everyone | **Settings → Appearance** (owner/admin). Everyone picks Light/Dark/System there too |
+| Change colours, font, corners for everyone | **Settings → Appearance** (owner). Everyone picks Light/Dark/System there too |
 | Share a page where people can view or upload | **Share ▾ → Copy link** (`/s/...`) |
 | Image URL for Amazon / product pages | **Share ▾ → Copy image link** (`/i/....jpg`) |
 | Let EG Automation post a video to Instagram | EG calls `POST /api/v1/files/{id}/links` → gets a 1-hour `/d/...` link |

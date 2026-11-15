@@ -5,6 +5,7 @@ import { db } from '@/server/db'
 import { apiRequestLog, driveAccounts, fileEvents, uploadSessions, webhookDeliveries } from '@/server/db/schema'
 import { performIncrementalSync } from '@/server/sync'
 import { log } from '@/server/log'
+import { purgeExpiredStore } from '@/server/ttl-cache'
 
 const DAY_MS = 86_400_000
 export const RETENTION = { requestLogDays: 30, eventDays: 90, deliveryDays: 7, uploadDays: 7 }
@@ -51,5 +52,14 @@ export async function purgeExpired() {
     .delete(uploadSessions)
     .where(and(inArray(uploadSessions.state, ['complete', 'failed', 'expired']), lt(uploadSessions.createdAt, new Date(now - RETENTION.uploadDays * DAY_MS))))
     .returning({ id: uploadSessions.id })
-  return { requestLogs: logs.length, events: events.length, deliveries: deliveries.length, uploads: uploads.length, at: new Date(now).toISOString() }
+  const { cacheEntries, rateLimits } = await purgeExpiredStore()
+  return {
+    requestLogs: logs.length,
+    events: events.length,
+    deliveries: deliveries.length,
+    uploads: uploads.length,
+    cacheEntries,
+    rateLimits,
+    at: new Date(now).toISOString(),
+  }
 }

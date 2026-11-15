@@ -4,7 +4,7 @@ import { createFolder, NewFolderSchema } from '@/server/services/file-ops'
 
 export const POST = defineRoute({
   auth: 'session',
-  role: 'editor',
+ 
   body: NewFolderSchema,
   status: 201,
   handler: ({ actor, body }) => createFolder(actor.user, body),

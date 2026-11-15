@@ -157,7 +157,7 @@ async function creatorStillAllowed(hook: WebhookRow): Promise<boolean> {
   }
   if (hook.createdByUser) {
     const [user] = await db.select().from(users).where(eq(users.id, hook.createdByUser)).limit(1)
-    return Boolean(user && user.status === 'approved' && (user.role === 'admin' || user.role === 'owner'))
+    return Boolean(user && user.status === 'approved' && user.role === 'owner')
   }
   return false
 }

@@ -1,4 +1,5 @@
-// Purpose: Auth.js v5 Google sign-in; first sign-in creates a pending user, OWNER_EMAIL becomes the owner (prd F1).
+// Purpose: Auth.js v5 sign-in — Google and email + password on one account (docs/spec-v3-access.md §7).
+// New accounts wait for approval; OWNER_EMAILS addresses become the owner (decided only here and in auth-credentials).
 import 'server-only'
 import NextAuth from "next-auth"
 import Google from "next-auth/providers/google"
@@ -7,6 +8,9 @@ import { env } from "@/env"
 import { db } from "@/server/db"
 import { users } from "@/server/db/schema"
 import { eq } from "drizzle-orm"
+import { ownerEmails } from "@/server/owner"
+import { passwordSignIn } from "@/server/services/auth-credentials"
+import { upsertGoogleUser } from "@/server/services/google-users"
 
 /**
  * Local demo sign-in (no Google) for `pnpm demo`: needs DEMO_LOGIN=1, a localhost app URL and not Vercel.
@@ -20,10 +24,6 @@ export const DEMO_LOGIN_ENABLED =
 
 const STATUS_TTL_MS = 60_000
 
-/** The single owner rule (server-only): a Google-verified address equal to OWNER_EMAIL. */
-function isOwnerEmail(email: string, verified: boolean): boolean {
-  return verified && email.toLowerCase() === env.OWNER_EMAIL.toLowerCase()
-}
 
 const demoProvider = Credentials({
   id: "demo",
@@ -33,65 +33,52 @@ const demoProvider = Credentials({
     if (!DEMO_LOGIN_ENABLED) return null
     // "owner" is resolved here on the server, so no page ever needs to know the owner's address.
     const raw = typeof credentials?.email === "string" ? credentials.email.toLowerCase() : ""
-    const email = raw === "owner" ? env.OWNER_EMAIL.toLowerCase() : raw
+    const email = raw === "owner" ? (ownerEmails()[0] ?? "") : raw
     const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1)
     // Only seeded demo accounts; a real account (real Google sub) can never be entered without Google.
-    return user && user.googleSub.startsWith("demo-") ? { id: user.id, email: user.email, name: user.name, status: user.status } : null
+    return user && user.googleSub?.startsWith("demo-") ? { id: user.id, email: user.email, name: user.name, status: user.status } : null
+  },
+})
+
+function clientIp(request: Request | undefined): string {
+  return request?.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request?.headers.get("x-real-ip") || "unknown"
+}
+
+const passwordProvider = Credentials({
+  id: "password",
+  name: "Email and password",
+  credentials: { email: {}, password: {}, mode: {}, name: {} },
+  async authorize(credentials, request) {
+    const user = await passwordSignIn(credentials, clientIp(request))
+    return user ? { id: user.id, email: user.email, name: user.name, status: user.status } : null
   },
 })
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
     ...(DEMO_LOGIN_ENABLED ? [demoProvider] : []),
+    passwordProvider,
     Google({
       clientId: env.AUTH_GOOGLE_ID,
       clientSecret: env.AUTH_GOOGLE_SECRET,
-      authorization: {
-        params: {
-          scope: "openid email profile"
-        }
-      }
+      authorization: { params: { scope: "openid email profile" } },
     }),
   ],
   session: { strategy: "jwt" },
   callbacks: {
     async signIn({ user, profile, account }) {
-      // Demo users already exist in the demo database; authorize() found them and set user.id.
+      // Demo and password accounts were found or created in authorize(), which set user.id.
       if (account?.provider === "demo") return DEMO_LOGIN_ENABLED && Boolean(user.id)
-      if (!profile?.sub || !profile.email) {
-        return false
-      }
-
-      const existingUsers = await db.select().from(users).where(eq(users.googleSub, profile.sub)).limit(1)
-      let dbUser = existingUsers[0]
-
-      if (!dbUser) {
-        const isOwner = isOwnerEmail(profile.email, profile.email_verified === true)
-        const [newUser] = await db.insert(users).values({
-          googleSub: profile.sub,
-          email: profile.email.toLowerCase(),
-          name: profile.name || profile.email.split('@')[0],
-          image: profile.picture,
-          role: isOwner ? "owner" : "viewer",
-          status: isOwner ? "approved" : "pending",
-        }).returning()
-        dbUser = newUser
-      } else {
-        // OWNER_EMAIL is promoted on every sign-in, so an owner who signed in before OWNER_EMAIL was set
-        // (and was saved as a pending viewer) is never locked out of their own portal.
-        const isOwner = isOwnerEmail(profile.email, profile.email_verified === true)
-        const ownerFix = isOwner && (dbUser.role !== "owner" || dbUser.status !== "approved")
-          ? { role: "owner" as const, status: "approved" as const, approvedAt: new Date() }
-          : {}
-        if (ownerFix.role || dbUser.name !== profile.name || dbUser.image !== profile.picture) {
-          const [updated] = await db.update(users)
-            .set({ name: profile.name || dbUser.name, image: profile.picture || dbUser.image, ...ownerFix })
-            .where(eq(users.id, dbUser.id))
-            .returning()
-          dbUser = updated
-        }
-      }
-
+      if (account?.provider === "password") return Boolean(user.id)
+      if (!profile?.sub || !profile.email) return false
+      const dbUser = await upsertGoogleUser({
+        sub: profile.sub,
+        email: profile.email,
+        verified: profile.email_verified === true,
+        name: profile.name,
+        picture: typeof profile.picture === "string" ? profile.picture : null,
+      })
+      if (!dbUser) return false
       user.id = dbUser.id
       return true
     },
@@ -99,24 +86,29 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (user?.id) {
         token.id = user.id
         token.statusCheckedAt = 0
+        token.sv = -1 // filled from the database just below
       }
       // Page redirects (pending/suspended) re-check the status at most once a minute instead of on every
-      // request; every API call still re-reads the user row, so access to data changes immediately (prd F27).
+      // request; API calls read the user row (10 s cache), so access changes apply within seconds.
       const checkedAt = typeof token.statusCheckedAt === "number" ? token.statusCheckedAt : 0
       const stale = Date.now() - checkedAt > STATUS_TTL_MS
       if (token.id && stale) {
-        const [dbUser] = await db.select({ status: users.status }).from(users).where(eq(users.id, token.id as string)).limit(1)
-        if (dbUser) token.status = dbUser.status
+        const [dbUser] = await db.select({ status: users.status, sv: users.sessionVersion }).from(users).where(eq(users.id, token.id as string)).limit(1) // token.id is set only from our own user ids above
+        if (!dbUser) return null
+        if (token.sv === -1) token.sv = dbUser.sv
+        if (token.sv !== dbUser.sv) return null // password changed or Google linked since this token was issued: sign out
+        token.status = dbUser.status
         token.statusCheckedAt = Date.now()
       }
       return token
     },
     async session({ session, token }) {
       if (token?.id) {
-        session.user.id = token.id as string
-        session.user.status = token.status as "pending" | "approved" | "suspended"
+        session.user.id = token.id as string // set by the jwt callback from our users table
+        session.user.status = token.status as "pending" | "approved" | "suspended" // copied from users.status
+        session.user.sv = typeof token.sv === "number" ? token.sv : -1
       }
       return session
-    }
-  }
+    },
+  },
 })

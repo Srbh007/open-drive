@@ -2,4 +2,4 @@
 import { defineRoute, UuidParam } from '@/server/api/route'
 import { openInGoogle } from '@/server/services/file-ops'
 
-export const POST = defineRoute({ auth: 'session', role: 'editor', params: UuidParam, handler: ({ actor, params }) => openInGoogle(actor.user, params.id) })
+export const POST = defineRoute({ auth: 'session', params: UuidParam, handler: ({ actor, params }) => openInGoogle(actor.user, params.id) })

@@ -23,8 +23,8 @@ let ravi: typeof users.$inferSelect
 beforeEach(async () => {
   db = await createTestDb()
   s = await seed(db)
-  ;[ravi] = await db.insert(users).values({ googleSub: 'g-ravi', email: 'ravi@example.com', name: 'Ravi', status: 'approved', role: 'editor' }).returning()
-  await setFolderAccess(s.owner.id, ravi.id, [{ folderId: s.ready.id, canEdit: false }])
+  ;[ravi] = await db.insert(users).values({ googleSub: 'g-ravi', email: 'ravi@example.com', name: 'Ravi', status: 'approved', role: 'user' }).returning()
+  await setFolderAccess(s.owner, ravi.id, [{ folderId: s.ready.id, canEdit: false }])
 })
 
 const items = (raw: Record<string, string> = {}) => ItemsQuerySchema.parse(raw)
@@ -60,7 +60,7 @@ describe('per-folder access (prd F24)', () => {
 
   it('read-only grant blocks writes; can-edit grant allows writes inside but not at the Drive root', async () => {
     await expect(createShareLink(ravi, { fileId: s.image.id, kind: 'raw' })).rejects.toMatchObject({ status: 403 })
-    await setFolderAccess(s.owner.id, ravi.id, [{ folderId: s.ready.id, canEdit: true }])
+    await setFolderAccess(s.owner, ravi.id, [{ folderId: s.ready.id, canEdit: true }])
     await expect(createShareLink(ravi, { fileId: s.image.id, kind: 'raw' })).resolves.toMatchObject({ kind: 'raw' })
     expect((await folderPath(ravi, s.ready.id)).canEdit).toBe(true)
     await expect(createFolder(ravi, { driveId: s.driveA.id, name: 'Top' })).rejects.toMatchObject({ status: 403 })
@@ -68,24 +68,26 @@ describe('per-folder access (prd F24)', () => {
     await expect(moveFiles(ravi, [s.image.id], s.privateFolder.id)).rejects.toMatchObject({ status: 403 })
   })
 
-  it('a viewer role stays read-only even with can-edit ticked', async () => {
-    await setFolderAccess(s.owner.id, s.viewer.id, [{ folderId: s.ready.id, canEdit: true }])
-    await expect(createShareLink(s.viewer, { fileId: s.image.id, kind: 'raw' })).rejects.toMatchObject({ status: 403 })
-    expect((await folderPath(s.viewer, s.ready.id)).canEdit).toBe(false)
+  it('a person with a read-only Drive grant gets edit rights inside a folder granted with can-edit', async () => {
+    // Rewritten for v3: roles no longer cap edit rights; only grants decide.
+    await setFolderAccess(s.owner, s.viewer.id, [{ folderId: s.ready.id, canEdit: true }])
+    await expect(createShareLink(s.viewer, { fileId: s.image.id, kind: 'raw' })).resolves.toMatchObject({ kind: 'raw' })
+    expect((await folderPath(s.viewer, s.ready.id)).canEdit).toBe(true)
+    await expect(createFolder(s.viewer, { driveId: s.driveA.id, name: 'Top' })).rejects.toMatchObject({ status: 403 })
   })
 
   it('nested grants show only the outer folder at the root; a person with no grants sees nothing', async () => {
-    await setFolderAccess(s.owner.id, ravi.id, [{ folderId: s.social.id, canEdit: false }, { folderId: s.reels.id, canEdit: true }])
+    await setFolderAccess(s.owner, ravi.id, [{ folderId: s.social.id, canEdit: false }, { folderId: s.reels.id, canEdit: true }])
     expect((await listItems(ravi, s.driveA.id, items())).rows.map((r) => r.name)).toEqual(['Social Content'])
     expect((await folderPath(ravi, s.reels.id)).canEdit).toBe(true)
-    await setFolderAccess(s.owner.id, ravi.id, [])
+    await setFolderAccess(s.owner, ravi.id, [])
     expect(await listDrivesForUser(ravi)).toEqual([])
     expect((await searchFiles(ravi, SearchQuerySchema.parse({ q: 'a' }))).rows).toEqual([])
   })
 
   it('grants are validated, listed with paths, audited, and removed with the folder', async () => {
-    await expect(setFolderAccess(s.owner.id, ravi.id, [{ folderId: s.video.id, canEdit: false }])).rejects.toMatchObject({ status: 422 })
-    expect(await getFolderAccess(ravi.id)).toEqual([{ folderId: s.ready.id, name: 'Ready', path: '/Social Content/Ready', driveId: s.driveA.id, driveLabel: 'Marketing', canEdit: false, trashed: false }])
+    await expect(setFolderAccess(s.owner, ravi.id, [{ folderId: s.video.id, canEdit: false }])).rejects.toMatchObject({ status: 422 })
+    expect(await getFolderAccess(s.owner, ravi.id)).toEqual([{ folderId: s.ready.id, name: 'Ready', path: '/Social Content/Ready', driveId: s.driveA.id, driveLabel: 'Marketing', canEdit: false, trashed: false }])
     expect((await db.select().from(auditLog).where(eq(auditLog.action, 'user.folder_access'))).length).toBeGreaterThan(0)
     const { files } = await import('@/server/db/schema')
     await db.delete(files).where(eq(files.id, s.reels.id))

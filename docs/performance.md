@@ -38,7 +38,7 @@ Nov 9, 2026 · Owner: CTO
 | 14 | Load balancer | N/A | Vercel and Supabase pooler handle this | – |
 | 15 | Compress payloads | Applies | Vercel gzip/brotli on JSON; DTOs return only listed fields | Response headers |
 | 16 | Connection pooling | Applies | Supabase transaction pooler (6543) + postgres-js `max: 5`, `prepare: false`; one client per function instance | Supabase connection graph flat under k6 |
-| 17 | Cache computed results | Applies | Google access tokens (Redis, TTL expires_in−300); API keys are looked up by indexed prefix on every call (no cache, so revoke is instant) | Hit rate in logs |
+| 17 | Cache computed results | Applies | Google access tokens (TTL store: memory → Postgres, TTL expires_in−300, single-flight); API keys are looked up by indexed prefix on every call (no cache, so revoke is instant) | Hit rate in logs |
 | 18 | Fix N+1 | Applies | Items list joins annotations; folder-scope check is one CTE per request; path built in one CTE | Query count in tests |
 | 19 | Server-side caching | Applies | `/i/*` CDN; `/api/v1/openapi.json` static | Headers |
 | 20 | Lighthouse audit | Applies | `lighthouserc.json` (login, offline; portal pages need a signed-in session, checked manually monthly) | Lighthouse CI |
@@ -65,8 +65,8 @@ None in the browser. Fonts are system fonts (Segoe UI Variable on Windows) with 
 
 | What | Where | TTL | Cleared by |
 |---|---|---|---|
-| Google access token per Drive | Upstash `drive:{id}:at` | expires_in − 300 s | 401 from Google, reconnect |
-| Rate-limit windows | Upstash | 1 min sliding | time |
+| Google access token per Drive | memory + Postgres `cache_entries` key `drive:{id}:at` (encrypted) | expires_in − 300 s (min 60 s) | disconnect, invalid_grant, expiry |
+| Rate-limit windows | Postgres `rate_limits` (fixed window) + memory deny list | 1 min (unlock 10 min) | window end; purged daily |
 | User grants (Drive + folder), settings | per API request (AsyncLocalStorage memo) | one request | request end — never stale across requests |
 | Session status for page redirects | JWT cookie (`statusCheckedAt`) | 60 s | sign-in; API routes always re-read the user |
 | Platform theme (Settings → Appearance) | per server instance | 30 s | save on that instance; others within 30 s |

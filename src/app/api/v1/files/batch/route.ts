@@ -2,4 +2,4 @@
 import { defineRoute } from '@/server/api/route'
 import { BatchSchema, runBatch } from '@/server/services/file-ops'
 
-export const POST = defineRoute({ auth: 'session', role: 'editor', body: BatchSchema, handler: ({ actor, body }) => runBatch(actor.user, body) })
+export const POST = defineRoute({ auth: 'session', body: BatchSchema, handler: ({ actor, body }) => runBatch(actor.user, body) })

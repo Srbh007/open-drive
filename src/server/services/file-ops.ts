@@ -130,7 +130,6 @@ export async function copyFiles(user: UserRow, ids: string[], targetFolderId: st
   for (const id of ids) {
     const row = await loadFileForActor(actor, id, 'read')
     if (row.isFolder) throw new AppError('UNPROCESSABLE', 'Folders cannot be copied yet; copy the files inside instead')
-    if (user.role === 'viewer') throw new AppError('FORBIDDEN', 'Edit rights required')
     // Write is checked on the destination (below); reading the source is enough to copy it.
     const dest = await destinationProviderId(actor, row, targetFolderId)
     const url = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(row.providerFileId)}/copy`)

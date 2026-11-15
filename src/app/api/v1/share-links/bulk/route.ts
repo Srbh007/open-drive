@@ -2,4 +2,4 @@
 import { defineRoute } from '@/server/api/route'
 import { BulkLinkSchema, createShareLinksBulk } from '@/server/services/share-links'
 
-export const POST = defineRoute({ auth: 'session', role: 'editor', body: BulkLinkSchema, handler: ({ actor, body }) => createShareLinksBulk(actor.user, body) })
+export const POST = defineRoute({ auth: 'session', body: BulkLinkSchema, handler: ({ actor, body }) => createShareLinksBulk(actor.user, body) })

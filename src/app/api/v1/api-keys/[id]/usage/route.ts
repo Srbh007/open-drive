@@ -2,4 +2,4 @@
 import { defineRoute, UuidParam } from '@/server/api/route'
 import { keyUsage } from '@/server/services/api-keys'
 
-export const GET = defineRoute({ auth: 'session', role: 'admin', params: UuidParam, handler: ({ params }) => keyUsage(params.id) })
+export const GET = defineRoute({ auth: 'session', role: 'owner', params: UuidParam, handler: ({ params }) => keyUsage(params.id) })

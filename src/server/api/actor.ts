@@ -1,12 +1,12 @@
 // Purpose: work out who is calling — an approved signed-in user or a valid API key (docs/architecture.md §6).
 import 'server-only';
-import { eq } from 'drizzle-orm';
 import { auth } from '@/server/auth';
-import { db } from '@/server/db';
 import { users } from '@/server/db/schema';
 import { apiKeyLimiter } from '@/server/ratelimit';
 import { verifyApiKey, type ApiKeyRow, type KeyScope } from '@/server/services/api-keys';
 import { log } from '@/server/log';
+import { loadUserRow } from '@/server/user-cache';
+export { forgetUser } from '@/server/user-cache';
 import { AppError } from './errors';
 
 export type UserRow = typeof users.$inferSelect;
@@ -15,20 +15,22 @@ export type UserActor = { kind: 'user'; user: UserRow };
 export type KeyActor = { kind: 'key'; key: ApiKeyRow };
 export type Actor = UserActor | KeyActor;
 
-const ROLE_RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2, owner: 3 };
+const ROLE_RANK: Record<Role, number> = { user: 0, admin: 1, owner: 2 };
 
 export function hasRole(user: UserRow, min: Role): boolean {
   return ROLE_RANK[user.role] >= ROLE_RANK[min];
 }
 
-/** Re-reads the user row on every request so approval changes and suspensions apply at once. */
+/** Reads the user row (10 s instance cache) so approval changes and suspensions apply within seconds. */
 export async function requireSessionUser(): Promise<UserRow> {
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) throw new AppError('UNAUTHENTICATED', 'Sign in required');
-  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  const user = await loadUserRow(userId);
   if (!user) throw new AppError('UNAUTHENTICATED', 'Sign in required');
   if (user.status === 'suspended') throw new AppError('UNAUTHENTICATED', 'Account suspended');
+  // Checked on every API call: a session issued before a password change or Google link no longer works.
+  if (session?.user?.sv !== user.sessionVersion) throw new AppError('UNAUTHENTICATED', 'Session ended, please sign in again');
   if (user.status !== 'approved') throw new AppError('FORBIDDEN', 'Waiting for owner approval');
   return user;
 }

@@ -11,8 +11,8 @@ export async function seed(db: TestDb) {
     .insert(users)
     .values([
       { googleSub: 'g-owner', email: 'owner@example.com', name: 'Owner', status: 'approved', role: 'owner' },
-      { googleSub: 'g-viewer', email: 'viewer@example.com', name: 'Viewer', status: 'approved', role: 'viewer' },
-      { googleSub: 'g-editor', email: 'editor@example.com', name: 'Editor', status: 'approved', role: 'editor' },
+      { googleSub: 'g-viewer', email: 'viewer@example.com', name: 'Viewer', status: 'approved', role: 'user' },
+      { googleSub: 'g-editor', email: 'editor@example.com', name: 'Editor', status: 'approved', role: 'user' },
     ])
     .returning()
 

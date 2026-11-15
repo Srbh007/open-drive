@@ -2,12 +2,12 @@
 import { defineRoute, UuidParam } from '@/server/api/route'
 import { FolderAccessListSchema, getFolderAccess, setFolderAccess } from '@/server/services/users'
 
-export const GET = defineRoute({ auth: 'session', role: 'admin', params: UuidParam, handler: ({ params }) => getFolderAccess(params.id) })
+export const GET = defineRoute({ auth: 'session', role: 'admin', params: UuidParam, handler: ({ actor, params }) => getFolderAccess(actor.user, params.id) })
 
 export const PUT = defineRoute({
   auth: 'session',
   role: 'admin',
   params: UuidParam,
   body: FolderAccessListSchema,
-  handler: ({ actor, params, body }) => setFolderAccess(actor.user.id, params.id, body),
+  handler: ({ actor, params, body }) => setFolderAccess(actor.user, params.id, body),
 })

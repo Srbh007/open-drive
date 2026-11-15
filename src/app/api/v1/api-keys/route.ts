@@ -3,11 +3,11 @@ import { defineRoute } from '@/server/api/route'
 import { createApiKey, CreateKeySchema, listApiKeys } from '@/server/services/api-keys'
 import { writeAudit } from '@/server/audit'
 
-export const GET = defineRoute({ auth: 'session', role: 'admin', handler: () => listApiKeys() })
+export const GET = defineRoute({ auth: 'session', role: 'owner', handler: () => listApiKeys() })
 
 export const POST = defineRoute({
   auth: 'session',
-  role: 'admin',
+  role: 'owner',
   body: CreateKeySchema,
   status: 201,
   handler: async ({ actor, body }) => {

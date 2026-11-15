@@ -11,6 +11,9 @@ import { toast } from "sonner"
 import { api, errorMessage } from "@/lib/api-client"
 import { API } from "@/lib/api-routes"
 import { driveColor } from "@/lib/drive-color"
+import { MSG } from "@/lib/messages"
+import { isOwnerRole } from "@/components/explorer/use-explorer-data"
+import { PasswordForm } from "@/components/settings/PasswordForm"
 import type { AppSettings, CurrentUser, DriveSummary } from "@/lib/types"
 
 const DRIVE_CONNECT_TOASTS: Record<string, () => void> = {
@@ -22,7 +25,8 @@ const DRIVE_CONNECT_TOASTS: Record<string, () => void> = {
 export default function SettingsPage() {
   const qc = useQueryClient()
   const [drives, setDrives] = useState<DriveSummary[]>([])
-  const [isAdmin, setIsAdmin] = useState(false)
+  const [isOwner, setIsOwner] = useState(false)
+  const [me, setMe] = useState<CurrentUser | null>(null)
   const [linkDefault, setLinkDefault] = useState<"edit" | "view">("edit")
   const [linkExpiry, setLinkExpiry] = useState<string>("never")
 
@@ -37,13 +41,12 @@ export default function SettingsPage() {
 
     async function load() {
       try {
-        const settings = await api.get<AppSettings>(API.settings)
-        setLinkDefault(settings.copy_link_default)
-        setLinkExpiry(settings.copy_link_expiry_days === null ? "never" : String(settings.copy_link_expiry_days))
-        const me = await api.get<CurrentUser>(API.me)
-        const admin = me.role === "admin" || me.role === "owner"
-        setIsAdmin(admin)
-        if (admin) setDrives(await api.get<DriveSummary[]>(API.drives))
+        const current = await api.get<CurrentUser>(API.me)
+        setMe(current)
+        const owner = isOwnerRole(current.role)
+        setIsOwner(owner)
+        if (owner) applySettings(await api.get<AppSettings>(API.settings))
+        setDrives(await api.get<DriveSummary[]>(API.drives))
       } catch (err) {
         toast.error("Failed to load settings", { description: errorMessage(err) })
       }
@@ -86,8 +89,9 @@ export default function SettingsPage() {
   }
 
   return (
-    <SettingsFrame title="Settings">
+    <SettingsFrame title="Settings" need="user">
 
+      {isOwner && (
       <div>
         <h2 className="text-lg font-semibold mb-3">Links</h2>
         <div className="flex flex-col gap-4 max-w-sm">
@@ -137,13 +141,16 @@ export default function SettingsPage() {
           </div>
         </div>
       </div>
+      )}
 
-      {isAdmin && (
+      {me && <PasswordForm hasPassword={Boolean(me.hasPassword)} />}
+
+      {me && (
         <div className="mb-8">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-lg font-semibold">Drives (Admin)</h2>
+            <h2 className="text-lg font-semibold">Your Drives</h2>
             <form action={API.driveConnect} method="GET">
-              <Button type="submit">Connect Drive</Button>
+              <Button type="submit">{MSG.connectDrive}</Button>
             </form>
           </div>
           <div className="bg-card rounded-md border border-border overflow-hidden">

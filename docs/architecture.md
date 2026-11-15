@@ -19,7 +19,7 @@ flowchart LR
   A --> DB[(Supabase Postgres<br/>Drizzle ORM)]
   D --> DB
   C --> DB
-  A --> R[(Upstash Redis<br/>tokens · rate limits)]
+  A --> R[(TTL store: memory + Postgres<br/>tokens · rate limits)]
   A --> GD[Google Drive API v3]
   D --> GD
   C --> GD
@@ -34,8 +34,8 @@ flowchart LR
 | `/api/v1` handlers | Parse → resolve actor → authorise → call a `src/server` service → standard response. |
 | `/d/[token]/[filename]` | Verify signed token, stream raw bytes from Google with Range. No session. |
 | Vercel Cron | `sync` every 5 min, `webhooks` every 1 min, `watch-renew` every 6 h, `cleanup` daily. |
-| Supabase Postgres | File index, users, Drives, links, API keys, events, webhooks. Database only: no Supabase Auth, no Supabase Storage. |
-| Upstash Redis | Google access-token cache, rate limits (per IP, per user, per key). |
+| Supabase Postgres | File index, users, teams, Drives, links, API keys, events, webhooks. Database only: no Supabase Auth, no Supabase Storage. |
+| TTL store (`ttl-cache.ts`, `ratelimit.ts`) | Process memory over Postgres UNLOGGED tables `cache_entries` (encrypted Google access tokens) and `rate_limits` (fixed windows per IP / per key). Replaced Upstash in OD-130. |
 | Google Drive | Stores every byte. Open Drive never keeps file contents. |
 
 ## 2. Responsibility rule
@@ -67,12 +67,12 @@ src/
     api/                          route.ts (defineRoute), response.ts, errors.ts, actor.ts, pagination.ts, request-log.ts
     db/                           index.ts (postgres-js → Supabase pooler), schema.ts
     google/                       oauth, tokens, drive, changes, upload, permissions, watch, limit
-    services/                     api-files, api-keys, cron, drives (incl. dashboard), events, file-ops, items (browse/search/favorites/annotations), public-files, push, settings, share-links, signed-links, social, uploads, users, webhooks
+    services/                     api-files, api-keys, cron, drives (incl. dashboard), events, file-ops, items (browse/search/favorites/annotations), public-files, push, settings, share-links, signed-links, social, teams, uploads, users, webhooks, auth-credentials
     indexer.ts                    Google metadata → index rows + file events
     openapi.ts                    serves docs/openapi.json
-    access.ts                     assertFileAccess / assertDriveAccess for both actor kinds
+    access.ts                     assertFileAccess / assertDriveAccess / assertDriveManager / manageableDriveIds / ledUserIds for both actor kinds
     folder-scope.ts               ancestor / descendant CTEs, path builder
-    ssrf.ts  crypto.ts  ratelimit.ts  redis.ts  audit.ts  log.ts  sync.ts  auth.ts
+    ssrf.ts  crypto.ts  ratelimit.ts  ttl-cache.ts  audit.ts  log.ts  sync.ts  auth.ts  password.ts
   styles/tokens.css               Design tokens (light + dark)
   env.ts  middleware.ts
 drizzle/                          SQL migrations (generated, never edited after apply)
@@ -185,11 +185,64 @@ Indexes: (next_attempt_at) where state = 'pending' · (webhook_id, created_at de
 |---|---|---|---|
 | user_id | uuid | pk part, fk users cascade | |
 | folder_id | uuid | pk part, fk files cascade | Must be a folder row; deleting the folder removes the grant |
-| can_edit | boolean | default false | Capped by role: viewers are read-only |
+| can_edit | boolean | default false | The only edit right a grant gives; roles do not cap it |
 | granted_by | uuid | fk users | |
 | granted_at | timestamptz | default now() | |
 
 Index: (folder_id). Effective right on a row = strongest of {whole-Drive grant on its Drive, any folder grant whose folder is the row or an ancestor of it}. A trashed granted folder grants nothing (`loadFileForActor` never returns trashed rows).
+
+### users (changed, v3)
+
+| Field | Type | Rules | Notes |
+|---|---|---|---|
+| role | enum `user_role` | not null, default `user` | `user` · `admin` · `owner`. Migration maps old `viewer` and `editor` to `user` |
+| google_sub | text | null, unique | Null for password-only accounts |
+
+`drive_accounts.created_by` is the Drive owner: the person who connected that Drive.
+
+### teams (new, v3)
+
+| Field | Type | Rules | Notes |
+|---|---|---|---|
+| id | uuid | pk | |
+| name | text | not null, 1–80 chars | |
+| admin_id | uuid | fk users, restrict | The team lead; role `admin` |
+| created_at | timestamptz | default now() | |
+
+Index: (admin_id).
+
+### team_members (new, v3)
+
+| Field | Type | Rules | Notes |
+|---|---|---|---|
+| team_id | uuid | pk part, fk teams cascade | |
+| user_id | uuid | pk part, fk users cascade | Role `user` only. One person may be in several teams |
+| added_by | uuid | fk users, set null | |
+| added_at | timestamptz | default now() | |
+
+Index: (user_id).
+
+### user_credentials (new, v3)
+
+| Field | Type | Rules | Notes |
+|---|---|---|---|
+| user_id | uuid | pk, fk users cascade | |
+| password_hash | text | not null | scrypt, `scrypt$16384$8$1$<salt>$<hash>` (`src/server/password.ts`) |
+| updated_at | timestamptz | default now() | |
+
+### user_favorites (new, v3)
+
+| Field | Type | Rules | Notes |
+|---|---|---|---|
+| user_id | uuid | pk part, fk users cascade | |
+| file_id | uuid | pk part, fk files cascade | |
+| created_at | timestamptz | default now() | |
+
+Index: (file_id). Favorites are per person; captions and tags stay shared.
+
+### annotations (changed, v3)
+
+`favorite` is dropped. Its values were first copied to `user_favorites` for `annotations.updated_by`. Caption, description and tags stay shared.
 
 ### upload_sessions (new) — for the relay upload API
 
@@ -217,7 +270,7 @@ Index: (state, expires_at).
 | token_hash | text | SHA-256 of the channel token Google echoes back |
 | expires_at | timestamptz | Renewed when < 24 h left |
 
-Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links · api_keys 1-n api_request_log · webhooks 1-n webhook_deliveries · file_events 1-n webhook_deliveries.
+Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links · api_keys 1-n api_request_log · webhooks 1-n webhook_deliveries · file_events 1-n webhook_deliveries · teams 1-n team_members · users 1-1 user_credentials · users 1-n user_favorites · files 1-n user_favorites · users 1-n teams (as admin).
 
 ## 5. API route map
 
@@ -236,10 +289,10 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 | GET | /api/v1/files/:fileId | S \| K:files:read | – | `File` | 403, 404 |
 | POST | /api/v1/files/:fileId/links | S \| K:links:create | `{ expiresInSeconds? 60–86400 = 3600 }` | `{ url, expiresAt }` | 403, 404, 422 (folder or Google-native file) |
 | GET | /api/v1/folders/:folderId/changes | S \| K:files:read | `cursor? (string), limit ≤ 100` | `{ changes: [{ id, type, occurredAt, file }], nextCursor }` | 403, 404, 410 (cursor older than retention) |
-| GET/POST | /api/v1/webhooks | S admin \| K:webhooks:manage | POST `{ url, events[], folderId }` | list (with `folderPath`) / `{ webhook, secret }` (secret once) | 400, 403, 422 |
-| DELETE | /api/v1/webhooks/:id | S admin \| K:webhooks:manage (own) | – | `{ id }` | 403, 404 |
-| POST | /api/v1/folders/:folderId/files | S editor \| K:files:write | multipart `file` (≤ 4 MB), `name?` | `File` | 403, 413, 415, 422 |
-| POST | /api/v1/uploads | S editor \| K:files:write | `{ folderId, name, mimeType?, sizeBytes }` | `{ uploadId, chunkSize: 4194304, expiresAt }` | 403, 409, 413, 422 |
+| GET/POST | /api/v1/webhooks | S owner \| K:webhooks:manage | POST `{ url, events[], folderId }` | list (with `folderPath`) / `{ webhook, secret }` (secret once) | 400, 403, 422 |
+| DELETE | /api/v1/webhooks/:id | S owner \| K:webhooks:manage (own) | – | `{ id }` | 403, 404 |
+| POST | /api/v1/folders/:folderId/files | S (edit right) \| K:files:write | multipart `file` (≤ 4 MB), `name?` | `File` | 403, 413, 415, 422 |
+| POST | /api/v1/uploads | S (edit right) \| K:files:write | `{ folderId, name, mimeType?, sizeBytes }` | `{ uploadId, chunkSize: 4194304, expiresAt }` | 403, 409, 413, 422 |
 | PUT | /api/v1/uploads/:uploadId | creator | raw chunk ≤ 4 MiB, `Content-Range: bytes a-b/total` | `{ receivedBytes, complete }` | 400, 404, 409 |
 | POST | /api/v1/uploads/:uploadId/complete | creator | `{ title? }` | `File` | 404, 409 |
 | GET | /api/v1/openapi.json | P | – | OpenAPI document (not enveloped) | – |
@@ -251,42 +304,48 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 
 | Method | Route | Auth | Purpose (was) |
 |---|---|---|---|
-| GET | /api/v1/me | S | Current user + role (new) |
+| GET | /api/v1/me | S | Current user, role, `teams: { id, name }[]`, `hasPassword` |
+| PUT | /api/v1/me/password | S | Set or change own password `{ currentPassword?, newPassword }` (scrypt; current password required when one is set) |
 | GET | /api/v1/drives | S | Visible Drives + quota + `canEdit` per Drive (`/api/drives`) |
-| PATCH DELETE | /api/v1/drives/:id | S admin | Label/colour; disconnect (`/api/drives/[id]`) |
-| GET | /api/v1/drives/connect | S admin | Redirect to Google consent (`/api/connect/drive`) |
+| PATCH DELETE | /api/v1/drives/:id | S (Drive manager) | Label/colour; disconnect. Own Drives; admins also team members' Drives; owner all (`/api/drives/[id]`) |
+| GET | /api/v1/drives/connect | S | Redirect to Google consent (`/api/connect/drive`) |
 | GET | /api/v1/drives/connect/callback | state cookie | OAuth callback (`/api/connect/drive/callback`) — **update the Google redirect URI** |
 | GET | /api/v1/drives/:id/items | S | Children of `parent` (or root): `parent, page, limit, sort, dir, foldersOnly` (`/api/folders`) |
-| POST | /api/v1/folders | S editor | New folder `{ driveId, parentId?, name }` |
+| POST | /api/v1/folders | S (edit right) | New folder `{ driveId, parentId?, name }` |
 | POST | /api/v1/folders/:folderId/social-setup | S admin | Create Inbox/Ready/Published/AI Generated |
-| GET PATCH DELETE | /api/v1/files/:id | S (PATCH/DELETE editor) | Details, rename/move/title, trash (`/api/files/[id]`) |
-| POST | /api/v1/files/batch | S editor | `{ action: "move"\|"copy"\|"trash", ids[] (≤ 100), targetFolderId? (null = Drive root) }` for cut/copy/paste and multi-delete (copy: files only, same Drive) |
+| GET PATCH DELETE | /api/v1/files/:id | S (PATCH/DELETE edit right) | Details, rename/move/title, trash (`/api/files/[id]`) |
+| POST | /api/v1/files/batch | S (edit right) | `{ action: "move"\|"copy"\|"trash", ids[] (≤ 100), targetFolderId? (null = Drive root) }` for cut/copy/paste and multi-delete (copy: files only, same Drive) |
 | GET | /api/v1/files/:id/path | S | Breadcrumb `[{ id, name }]` top-level folder → folder, one request |
 | GET | /api/v1/gallery | S | Every photo/video in visible Drives, newest first, paged (`drive?`) |
-| POST | /api/v1/files/restore | S editor | `{ ids[] }` — Undo for Delete (restore from Google trash) |
-| POST | /api/v1/uploads/direct | S editor | Portal upload: `{ driveAccountId, folderId?, replaceFileId?, name, mimeType, size }` → `{ sessionUrl }` (browser PUTs to Google) |
-| POST | /api/v1/uploads/direct/complete | S editor | `{ driveAccountId, providerFileId, title? }` → `{ file, linkUrl, imageLinkUrl, rawLinkUrl, … }` |
-| GET PATCH | /api/v1/files/:id/annotations | S (PATCH editor) | Caption, tags (`/api/files/[id]/annotations`) |
-| POST | /api/v1/files/:id/google-edit | S editor | Grant writer, return `webViewLink` |
+| POST | /api/v1/files/restore | S (edit right) | `{ ids[] }` — Undo for Delete (restore from Google trash) |
+| POST | /api/v1/uploads/direct | S (edit right) | Portal upload: `{ driveAccountId, folderId?, replaceFileId?, name, mimeType, size }` → `{ sessionUrl }` (browser PUTs to Google) |
+| POST | /api/v1/uploads/direct/complete | S (edit right) | `{ driveAccountId, providerFileId, title? }` → `{ file, linkUrl, imageLinkUrl, rawLinkUrl, … }` |
+| GET PATCH | /api/v1/files/:id/annotations | S (PATCH edit right) | Caption, tags (shared); favorite is per user in `user_favorites` (`/api/files/[id]/annotations`) |
+| POST | /api/v1/files/:id/google-edit | S (edit right) | Grant writer, return `webViewLink` |
 | GET | /api/v1/files/:id/thumbnail | S \| K:files:read | Thumbnail bytes (`/api/thumb/[id]`) |
 | GET | /api/v1/files/:id/content | S | Stream with Range (`/api/stream/[id]`). `?v=<version>&u=<userId>` (both matching) → `private, max-age=600` so the browser reuses prefetched bytes; otherwise `private, max-age=0` |
 | GET POST DELETE | /api/v1/favorites | S | (`/api/favorites`) |
 | GET | /api/v1/search | S | `q, type, drive, favorites, page, limit` (`/api/search`) |
 | GET | /api/v1/dashboard | S | (`/api/dashboard`) |
-| GET POST | /api/v1/share-links | S editor | List / create `/s`, `/i` and `/r` links: `{ fileId, kind: edit\|view\|image\|raw }` → `{ slug, url }` (`/api/links`) |
+| GET POST | /api/v1/share-links | S (edit right) | List / create `/s`, `/i` and `/r` links: `{ fileId, kind: edit\|view\|image\|raw }` → `{ slug, url }` (`/api/links`) |
 | PATCH DELETE | /api/v1/share-links/:slug | S creator\|admin | (`/api/links/[slug]`) |
-| GET POST | /api/v1/admin/users | S admin | (`/api/admin/users`) |
-| PATCH | /api/v1/admin/users/:id | S admin | Approve, suspend, role |
-| GET PUT | /api/v1/admin/users/:id/drive-access | S admin | |
+| GET POST | /api/v1/admin/users | S admin | Owner: all users; admin: members of their teams (`/api/admin/users`) |
+| PATCH | /api/v1/admin/users/:id | S admin | Approve, suspend (admin: own team members only); role (owner only) |
+| GET PUT | /api/v1/admin/users/:id/drive-access | S admin | Drives the caller can manage: owner all; admin own and team members' |
 | GET PUT | /api/v1/admin/users/:id/folder-access | S admin | Folder grants `[{ folderId, canEdit }]` → `[{ folderId, name, path, driveId, driveLabel, canEdit }]` (prd F24) |
-| GET PATCH | /api/v1/settings | S (PATCH admin) | Link defaults, upload rules, view prefs |
-| POST | /api/v1/share-links/bulk | S editor | `{ fileIds[] (≤ 500), kind }` → `{ links: [{ fileId, name, url }], skipped: [{ fileId, name, reason }] }` (prd F25) |
+| GET | /api/v1/teams | S admin or owner | Owner: every team; admin: teams they lead (`services/teams.ts`) |
+| POST | /api/v1/teams | S owner | Create `{ name, adminId }` (adminId = approved user with role admin); 201 |
+| PATCH DELETE | /api/v1/teams/:id | S owner | Rename, change admin / delete team |
+| POST | /api/v1/teams/:id/members | S owner or the team's admin | Add `{ email }` (target must have role user); 201 |
+| DELETE | /api/v1/teams/:id/members/:userId | S owner or the team's admin | Remove member |
+| GET PATCH | /api/v1/settings | S (PATCH owner) | Link defaults, upload rules, view prefs |
+| POST | /api/v1/share-links/bulk | S (edit right) | `{ fileIds[] (≤ 500), kind }` → `{ links: [{ fileId, name, url }], skipped: [{ fileId, name, reason }] }` (prd F25) |
 | GET | /api/v1/appearance | public | Current platform theme `{ light, dark, font, radius }` (no secrets; also inlined into every page) |
-| PUT | /api/v1/appearance | S admin | Save theme; validated (hex, font allow-list, radius, contrast); audited (prd F26) |
-| GET POST | /api/v1/api-keys | S admin | List (with `folders: [{ id, name, path }]`) / create (secret once) |
-| PATCH DELETE | /api/v1/api-keys/:id | S admin | Rename, folders, scopes / revoke |
-| POST | /api/v1/api-keys/:id/rotate | S admin | New secret, old revoked |
-| GET | /api/v1/api-keys/:id/usage | S admin | Last 100 request-log rows |
+| PUT | /api/v1/appearance | S owner | Save theme; validated (hex, font allow-list, radius, contrast); audited (prd F26) |
+| GET POST | /api/v1/api-keys | S owner | List (with `folders: [{ id, name, path }]`) / create (secret once) |
+| PATCH DELETE | /api/v1/api-keys/:id | S owner | Rename, folders, scopes / revoke |
+| POST | /api/v1/api-keys/:id/rotate | S owner | New secret, old revoked |
+| GET | /api/v1/api-keys/:id/usage | S owner | Last 100 request-log rows |
 
 ### 5.3 Public and system routes
 
@@ -305,10 +364,10 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 
 ## 6. Auth and sessions
 
-- **Humans:** Auth.js v5, Google provider, JWT session cookie (httpOnly, Secure, SameSite=Lax), 30-day rolling. No passwords are stored, so argon2 does not apply. First sign-in creates a `pending` user; `OWNER_EMAIL` becomes owner/approved. Every request re-reads the user row: suspension is instant.
+- **Humans:** Auth.js v5 with two providers on one account: Google, and email + password (Credentials `id: password`; scrypt hash in `user_credentials`, `src/server/password.ts`). JWT session cookie (httpOnly, Secure, SameSite=Lax), 30-day rolling. Password sign-in is limited to 10 tries per 10 min per email and IP. The first sign-in with an address in `OWNER_EMAILS` (Google, or password when no account exists yet) creates the approved owner; any other new sign-in creates a `pending` user. Every request re-reads the user row: suspension is instant.
 - **Services:** `Authorization: Bearer od_live_<prefix>_<secret>`. Lookup by prefix, constant-time compare of SHA-256(secret + pepper), then revoked/expired checks, then the per-key rate limit. Keys are never accepted in query strings.
 - **`resolveActor(req)`** (`src/server/api/actor.ts`) returns `{ kind: "user", user }` or `{ kind: "key", key }`. A route declares `auth: "session" | "key" | "either" | "public" | "cron"` and the scope it needs.
-- **Access check** (`src/server/access.ts`, one function for all routes): user → role + `user_drive_access` (whole Drives) + `user_folder_access` (folders and everything below them; prd F24) (owner/admin see all); key → scope present **and** target is in, or under, one of `folder_ids`. The check uses a recursive CTE up the `parent_provider_id` chain inside the same Drive (depth ≤ 64). It always loads the row first and authorises the row's real Drive and parents, so a guessed id gives 404/403 (IDOR-safe).
+- **Access check** (`src/server/access.ts`, one function for all routes): user → own Drives + `user_drive_access` (whole Drives) + `user_folder_access` (folders and everything below them; prd F24); admin also gets the Drives of team members; owner sees all. Edit rights come from ownership and grants, never from the role alone (owner excepted); key → scope present **and** target is in, or under, one of `folder_ids`. The check uses a recursive CTE up the `parent_provider_id` chain inside the same Drive (depth ≤ 64). It always loads the row first and authorises the row's real Drive and parents, so a guessed id gives 404/403 (IDOR-safe).
 - **Signed download tokens:** `base64url(fileId(16 bytes) ‖ exp(uint32) ‖ kid(1 byte))` + `.` + `base64url(HMAC-SHA256(DOWNLOAD_SIGNING_KEY, payload))[0..32]`. The signature covers file id + expiry. The filename segment is cosmetic and ignored for authorisation. A key change invalidates outstanding links (max 24 h).
 - **Cron:** `Authorization: Bearer CRON_SECRET` (Vercel sends it).
 - **Google push:** `X-Goog-Channel-ID` lookup + SHA-256 compare of `X-Goog-Channel-Token`.
@@ -316,15 +375,15 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 
 | Role | Can call |
 |---|---|
-| viewer | GET portal routes for assigned Drives, favorites, search, signed links |
-| editor | + uploads, folders, rename/move/trash, share links, annotations, google-edit (where `can_edit`) |
-| admin / owner | + admin/users, drives connect/disconnect, settings PATCH, api-keys, webhooks, social-setup |
+| user | GET portal routes for own and granted Drives and folders, favorites, search, signed links; edit (uploads, folders, rename/move/trash, share links, annotations, google-edit) only where the Drive is theirs or a grant has `can_edit` |
+| admin | + members of teams they lead: approve, suspend, Drive and folder grants, the Drives of those members, add/remove members, social-setup |
+| owner | + everything: all users and roles, teams, settings PATCH, appearance, api-keys, webhooks |
 | key | Only routes in §5.1 matching its scopes, only inside its folders |
 
 ## 6a. Owner protection (server-only)
 
-- The owner is whoever signs in with a Google-verified address equal to `OWNER_EMAIL` (env). The check lives only in `src/server/auth.ts` (sign-in callback); no frontend code knows the owner address, and the UI only ever sees `role`.
-- The owner is promoted on every sign-in, can never be demoted, suspended or removed through any API (`services/users.ts` guards), and only the owner can manage admins.
+- The owner is whoever signs in with an address listed in `OWNER_EMAILS` (env, comma-separated): a Google-verified address, or email + password when no account exists yet. The check lives only in `src/server/auth.ts` (sign-in callback) and `src/server/services/auth-credentials.ts`; no frontend code knows the owner addresses, and the UI only ever sees `role`.
+- The owner is promoted on every sign-in, can never be demoted, suspended or removed through any API (`services/users.ts` guards), and only the owner can set roles or create teams.
 - Demo sign-in (local preview) exists only when `DEMO_LOGIN=1`, the app URL is `http://localhost`/`127.0.0.1`, and the code is not running on Vercel — three independent guards.
 
 ## 7. SEO data flow
@@ -344,11 +403,11 @@ Service throws `AppError(code, message)` → `defineRoute` catches → `fail()` 
 
 | Integration | Direction | Auth | Retry / timeout | Down behaviour |
 |---|---|---|---|---|
-| Google Drive API | out | OAuth access token per Drive (Redis-cached) | Backoff 1–16 s, 5 tries on 403-rate/429/5xx; max 3 in flight per Drive; 30 s timeout (streams: no timeout, abort on client close) | Browsing works from the index; viewers show "Google is not responding, try again" |
+| Google Drive API | out | OAuth access token per Drive (TTL store, single-flight refresh) | Backoff 1–16 s, 5 tries on 403-rate/429/5xx; max 3 in flight per Drive; 30 s timeout (streams: no timeout, abort on client close) | Browsing works from the index; viewers show "Google is not responding, try again" |
 | Google push | in `/api/v1/google/push` | Channel token | Fast 200, sync runs in `after()` | Cron sync every 5 min still runs |
 | Webhooks to EG | out | HMAC `X-OpenDrive-Signature: t=<unix>,v1=<hex>` over `${t}.${body}`, `X-OpenDrive-Event-Id` | 10 s timeout; backoff 1, 2, 5, 15, 30 min then hourly for 24 h | Deliveries queue; failed after 24 h; visible in Settings → Webhooks |
 | Supabase | out | `DATABASE_URL` (transaction pooler, port 6543, `prepare: false`) | postgres-js pool max 5 per function | 503 with "Service busy, retry" |
-| Upstash | out | REST token | SDK retries | Rate limiter fails open for session users, fails closed for keys and public routes |
+| TTL store (Postgres) | – | same DB connection | none | Token cache read/write errors are logged and skipped (refresh from Google); rate limiter errors fail closed for keys and public routes |
 
 ## 11. Environments and config
 
@@ -358,7 +417,7 @@ Service throws `AppError(code, message)` → `defineRoute` catches → `fail()` 
 | preview/staging | Vercel preview URLs | Supabase branch or `open-drive-staging` | noindex (always) |
 | production | `https://<domain>` (NEXT_PUBLIC_APP_URL) | Supabase `open-drive-prod` (ap-south-1) | Vercel Pro, crons on |
 
-Variables (all in `.env.example`, validated in `src/env.ts`): `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `DATABASE_URL`, `DATABASE_URL_DIRECT` (migrations, port 5432), `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `ENCRYPTION_KEY`, `CRON_SECRET`, `OWNER_EMAIL`, `NEXT_PUBLIC_APP_URL`, `API_KEY_PEPPER`, `DOWNLOAD_SIGNING_KEY`. Secrets live only in Vercel env and `.env.local`.
+Variables (all in `.env.example`, validated in `src/env.ts`): `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `DATABASE_URL`, `DATABASE_URL_DIRECT` (migrations, port 5432), `ENCRYPTION_KEY`, `CRON_SECRET`, `OWNER_EMAILS` (comma-separated), `NEXT_PUBLIC_APP_URL`, `API_KEY_PEPPER`, `DOWNLOAD_SIGNING_KEY`. Secrets live only in Vercel env and `.env.local`.
 
 Vercel settings: Fluid compute on; `/d/[token]/[filename]` `maxDuration = 800`; Firewall → custom rule "bypass challenge for path starts with `/d/`" (Meta's `facebookexternalhit` must never get a challenge); Attack Challenge Mode, if switched on, must keep that bypass.
 
@@ -411,7 +470,7 @@ sequenceDiagram
 
 | prd feature | Routes | Models |
 |---|---|---|
-| F1 | /api/auth/*, /api/v1/me, /api/v1/admin/users* | users, audit_log |
+| F1 | /api/auth/*, /api/v1/me, /api/v1/me/password, /api/v1/admin/users*, /api/v1/teams* | users, user_credentials, teams, team_members, audit_log |
 | F2–F3 | /api/v1/drives*, /api/v1/admin/users/:id/drive-access | drive_accounts, user_drive_access, sync_state |
 | F24 | /api/v1/admin/users/:id/folder-access; scoping in drives/:id/items, search, gallery, favorites, dashboard, files/:id/path | user_folder_access |
 | F4, F21 | /api/v1/cron/sync, /api/v1/google/push, /api/v1/cron/watch-renew | files, sync_state, drive_watch_channels, file_events |
@@ -419,7 +478,7 @@ sequenceDiagram
 | F7 | /api/v1/uploads/direct, /api/v1/uploads/direct/complete | files |
 | F8 | /api/v1/share-links*, /s, /i, /api/v1/public/s/* | links |
 | F23 | /api/v1/share-links (kind raw), /r/:slug/:filename | links (kind `raw`) |
-| F9 | /api/v1/dashboard, search, favorites, annotations | annotations, files |
+| F9 | /api/v1/dashboard, search, favorites, annotations | annotations, user_favorites, files |
 | F10–F13 | /api/v1/drives/:id/items, /api/v1/folders, /api/v1/files/batch, /api/v1/files/:id | files, file_events |
 | F14 | /api/v1/api-keys* | api_keys, api_request_log |
 | F15 | /api/v1/folders/:id, /folders/:id/files, /files/:id | files, annotations |

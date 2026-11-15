@@ -5,4 +5,4 @@ import { restoreFiles } from '@/server/services/file-ops'
 
 const Body = z.object({ ids: z.array(z.string().uuid()).min(1).max(100) })
 
-export const POST = defineRoute({ auth: 'session', role: 'editor', body: Body, handler: ({ actor, body }) => restoreFiles(actor.user, body.ids) })
+export const POST = defineRoute({ auth: 'session', body: Body, handler: ({ actor, body }) => restoreFiles(actor.user, body.ids) })

@@ -1,16 +1,27 @@
+// Purpose: Google access tokens — cached encrypted in the TTL store (memory → Postgres → refresh) per Drive (OD-130).
 import 'server-only'
 import { env } from '@/env'
 import { db } from '@/server/db'
 import { driveAccounts } from '@/server/db/schema'
 import { eq } from 'drizzle-orm'
-import { decrypt } from '@/server/crypto'
-import { redis } from '@/server/redis'
+import { encrypt, decrypt } from '@/server/crypto'
+import { cacheGetOrLoad, cacheDelete } from '@/server/ttl-cache'
 
+/** Cached access token for a Drive (memory → Postgres → Google refresh), single-flight per Drive. */
 export async function getAccessToken(driveAccountId: string): Promise<string> {
   const cacheKey = `drive:${driveAccountId}:at`
-  const cached = await redis.get<string>(cacheKey)
-  if (cached) return cached
+  // Single-flight: concurrent cold misses share one Google refresh; the stored value stays encrypted at rest.
+  const cached = await cacheGetOrLoad(cacheKey, () => refreshAccessToken(driveAccountId, cacheKey))
+  return decrypt(cached)
+}
 
+/** Drops the cached token (disconnect, invalid_grant). */
+export async function forgetAccessToken(driveAccountId: string): Promise<void> {
+  await cacheDelete(`drive:${driveAccountId}:at`)
+}
+
+/** Refreshes at Google's token endpoint and returns the access token encrypted with its TTL; runs only on a cache miss. */
+async function refreshAccessToken(driveAccountId: string, cacheKey: string): Promise<{ value: string; ttlSeconds: number }> {
   const [account] = await db.select().from(driveAccounts).where(eq(driveAccounts.id, driveAccountId)).limit(1)
   if (!account) throw new Error('Drive account not found')
   if (account.status === 'reconnect') throw new Error('Drive account needs reconnection')
@@ -28,22 +39,18 @@ export async function getAccessToken(driveAccountId: string): Promise<string> {
     }),
   })
 
-  const json = await res.json()
+  const json = (await res.json()) as { access_token?: string; expires_in?: number; error?: string } // Google token endpoint shape
 
   if (!res.ok) {
     if (json.error === 'invalid_grant') {
       await db.update(driveAccounts).set({ status: 'reconnect' }).where(eq(driveAccounts.id, driveAccountId))
+      await cacheDelete(cacheKey)
       throw new Error('invalid_grant: Drive account needs reconnection')
     }
     throw new Error(`Failed to refresh token: ${json.error}`)
   }
 
-  const { access_token, expires_in } = json
-
-  if (access_token && expires_in) {
-    const ttl = Math.max(expires_in - 300, 60)
-    await redis.set(cacheKey, access_token, { ex: ttl })
-  }
-
-  return access_token
+  if (!json.access_token) throw new Error('Failed to refresh token: no access_token')
+  // Encrypt at rest (OD-130); shave 5 minutes off Google's expiry with a 60 s floor so we never serve a stale token.
+  return { value: encrypt(json.access_token), ttlSeconds: Math.max((json.expires_in ?? 0) - 300, 60) }
 }

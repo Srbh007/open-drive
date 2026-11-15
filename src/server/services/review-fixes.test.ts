@@ -83,7 +83,7 @@ describe('moves seen per folder (finding 8)', () => {
 })
 
 describe('public links need edit rights (finding 3)', () => {
-  it('viewers cannot create any public link; editors can', async () => {
+  it('a person with a read-only grant cannot create public links; one with can-edit can', async () => {
     await expect(createShareLink(s.viewer, { fileId: s.image.id, kind: 'raw' })).rejects.toMatchObject({ status: 403 })
     await expect(createShareLink(s.viewer, { fileId: s.image.id, kind: 'view' })).rejects.toMatchObject({ status: 403 })
     await expect(createShareLink(s.editor, { fileId: s.image.id, kind: 'raw' })).resolves.toMatchObject({ kind: 'raw' })

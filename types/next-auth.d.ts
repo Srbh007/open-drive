@@ -6,6 +6,8 @@ declare module "next-auth" {
     user: {
       id: string
       status: "pending" | "approved" | "suspended"
+      /** users.session_version when this session was issued */
+      sv: number
     } & DefaultSession["user"]
   }
 
@@ -21,5 +23,7 @@ declare module "next-auth/jwt" {
     status: "pending" | "approved" | "suspended"
     /** When the status was last read from the database (ms); see STATUS_TTL_MS in src/server/auth.ts. */
     statusCheckedAt?: number
+    /** users.session_version at sign-in; a newer value in the database ends this session. */
+    sv?: number
   }
 }

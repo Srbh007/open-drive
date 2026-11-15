@@ -4,4 +4,4 @@ import { createShareLink, CreateLinkSchema, listShareLinks } from '@/server/serv
 
 export const GET = defineRoute({ auth: 'session', handler: ({ actor }) => listShareLinks(actor.user) })
 
-export const POST = defineRoute({ auth: 'session', role: 'editor', body: CreateLinkSchema, handler: ({ actor, body }) => createShareLink(actor.user, body) })
+export const POST = defineRoute({ auth: 'session', body: CreateLinkSchema, handler: ({ actor, body }) => createShareLink(actor.user, body) })

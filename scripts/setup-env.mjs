@@ -1,4 +1,4 @@
-// Purpose: create .env.local with every generated secret filled in; only account values (Supabase, Google, Upstash) stay blank.
+// Purpose: create .env.local with every generated secret filled in; only account values (Supabase, Google) stay blank.
 // Usage: node scripts/setup-env.mjs [--force]
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'

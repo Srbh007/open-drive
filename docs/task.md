@@ -2,6 +2,62 @@
 
 Newest plan on top. Finished tasks move to the Archive. Each task is 1–2 days and follows the SOP template.
 
+## v3.0 plan · Roles, teams, own Drives, password login, speed · approved by owner 2026-11-15
+
+### Why
+Owner review (2026-11-15): the product must have exactly three roles — **user**, **admin**, **owner** — with
+sign-in by **email + password and by Google** (both on one account); every **user connects their own Drives**;
+an **admin manages a team** and sees only the Drives of that team; the **owner sees everything**. The app is also
+slow, and Upstash Redis must go (TTL store in memory + Postgres instead).
+
+Root causes found in review: four roles and no team model (`isManager()` gives every admin all Drives);
+Drive connect is admin-only; Google-only sign-in; favorites shared by everyone; ~5 DB round trips per request
+with Vercel in `iad1` (default) and Supabase in Mumbai `ap-south-1`; an Upstash REST hop on every Google call and
+every public hit; thumbnails cost a full auth chain + 2 Google calls each; per-row N+1 queries.
+
+### Phases → sub-phases (each sub-phase: Plan → Build → Test → Review; gate = typecheck, lint, test, build green)
+
+| Phase | Sub-phase | ID | Scope | Depends on | Done when |
+|---|---|---|---|---|---|
+| **P1 TTL store (no Redis)** | 1.1 Schema | OD-130 | `cache_entries`, `rate_limits` (UNLOGGED, RLS on), migration 0003 | – | Migration applies on PGlite |
+| | 1.2 TTL cache | OD-130 | `src/server/ttl-cache.ts`: memory layer (bounded, TTL) over Postgres layer, single-flight loads | 1.1 | Unit + PGlite tests |
+| | 1.3 Rate limiter | OD-130 | `ratelimit.ts` on Postgres fixed window (atomic upsert) + memory deny cache; same `limit()` interface | 1.1 | Window/reset tests; call sites unchanged |
+| | 1.4 Token cache | OD-130 | `google/tokens.ts` on ttl-cache (encrypted value), single-flight refresh, delete on disconnect/invalid_grant; purge in daily cron | 1.2 | tokens tests |
+| | 1.5 Remove Upstash | OD-130 | deps, env, `.env.example`, demo, playwright, docs; `vercel.json` region `bom1` (next to Supabase) | 1.3, 1.4 | No `upstash` string left; build green |
+| **P2 Roles + teams** | 2.1 Roles | OD-131 | enum → `user`/`admin`/`owner` (viewer/editor → user); edit right comes only from grants | P1 | Migration maps old rows; access tests |
+| | 2.2 Teams model | OD-131 | `teams` (one admin each), `team_members`; owner creates teams and appoints admins | 2.1 | Schema + service tests |
+| | 2.3 Access rules | OD-131 | `access.ts`: owner = all; admin = own Drives + Drives of team members + grants; user = own Drives + grants | 2.2 | IDOR tests per role |
+| | 2.4 Team admin API | OD-131 | admin lists/approves/grants only own team members, only on Drives the admin can reach; owner everything | 2.3 | Route tests 403/200 |
+| | 2.5 Team UI | OD-131 | Team screen: owner sees teams, admin sees own team | 2.4 | Browser check |
+| **P3 Own Drives** | 3.1 Ownership | OD-132 | `drive_accounts.owner_user_id`; connect open to every approved user; only owner of Drive / its team admin / owner may relabel, share, disconnect | P2 | Route tests |
+| | 3.2 Takeover fix | OD-132 | reconnect upsert only updates when the same person owns the Drive | 3.1 | Test: other user reconnect → 409 |
+| **P4 Password login** | 4.0 Owner bootstrap | OD-133 | ~~password bootstrap~~ → Google-first (review BLOCKER). `OWNER_EMAILS` env (comma list, replaces `OWNER_EMAIL`; owner gave 2 addresses 2026-11-15). Server-only `registerOrSignIn()` in `services/auth-credentials.ts`: first password sign-in with an owner address and no stored password creates the account as owner + approved, stores the scrypt hash, signs in at once; later sign-ins must match that password; Google sign-in with a verified owner address also = owner. Never in UI code. Risk: whoever registers first claims it → owner registers right after deploy; audit `owner.bootstrap` | 4.1 | Tests: first sign-in creates owner; wrong password later → refused; non-owner email → pending |
+| | 4.1 Credentials | OD-133 | `user_credentials` (scrypt hash), Credentials provider next to Google, same `users` row by verified email | P2 | Auth tests |
+| | 4.2 Sign-up + approval | OD-133 | register form → pending (same approval flow); login rate limit (P1 limiter); lockout | 4.1 | Tests |
+| | 4.3 Set/change password | OD-133 | signed-in user sets or changes password; Google users can add one | 4.1 | Tests |
+| **P5 Personal favorites** | 5.1 | OD-134 | `user_favorites (user_id, file_id)`; captions/tags stay shared; migrate stars to their last editor | P2 | Tests |
+| **P6 Speed** | 6.1 Request path | OD-135 | user row + scope in one query, memory TTL 30 s keyed by user, cleared on grant/role change | P2 | ≤ 2 DB trips per request |
+| | 6.2 Thumbnails | OD-135 | skip scope re-load via memo, browser cache `immutable` by version, no Google meta call when cached | 6.1 | Grid of 100 → p95 budget |
+| | 6.3 Queries | OD-135 | count only on page 1, trigram on caption, fix N+1 (`grantedRoots`, `getFolderAccess`, bulk ops) | – | performance.md budgets |
+
+Open questions (asked before the phase starts): can a user be in more than one team (P2)? Does an admin get
+edit rights on team Drives or read-only (P2)? Is password reset by email needed, and with which mail provider (P4)?
+
+Spec per phase: `docs/spec-<name>.md` (P1: `docs/spec-ttl-store.md`).
+
+**Status 2026-11-15:** P1 ✅ built (1.1–1.5) — typecheck, lint, rules, 211 tests, build green; review: no blockers,
+3 minor fixed (delete errors swallowed+logged, no query params in logs, expiry test isolated). Known, accepted:
+a disconnect racing an in-flight token refresh can re-cache a dead token until its TTL; other instances keep a
+deleted token in memory until expiry. Not verified on real Supabase/Vercel yet (migration 0003 must be applied:
+`pnpm db:migrate`). Next: P2 after the open questions are answered.
+
+**Status 2026-11-15 (later):** P2–P6 built in one pass (`docs/spec-v3-access.md`, migrations 0004 + 0005).
+Owner answers: users may be in several teams; admins view + edit team Drives; owner addresses are claimed via
+Google only (password owner bootstrap dropped after review BLOCKER), then a password can be added in Settings.
+Opus review round 1: 1 BLOCKER + 2 MAJOR → fixed (Google-first owner; session_version ends old sessions on password
+change / Google link; admins add only pending unteamed sign-ups). Password reset by email: not built (open question).
+Not verified on real Supabase/Google/Vercel or in a browser.
+
 ## Status · 2026-11-09 (branch `feat/sop-redesign-eg-api`)
 
 | Phase | Status | Evidence |

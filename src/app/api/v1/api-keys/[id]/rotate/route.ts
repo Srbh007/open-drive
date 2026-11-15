@@ -5,7 +5,7 @@ import { writeAudit } from '@/server/audit'
 
 export const POST = defineRoute({
   auth: 'session',
-  role: 'admin',
+  role: 'owner',
   params: UuidParam,
   handler: async ({ actor, params }) => {
     const rotated = await rotateApiKey(params.id, actor.user.id)
