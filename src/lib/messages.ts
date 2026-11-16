@@ -77,4 +77,11 @@ export const MSG = {
   passwordSaved: "Password saved",
   passwordHintSet: "Lets you sign in with your email and a password as well as Google.",
   settingsOwnerOnly: "Only the owner can open this page.",
+  roleOwner: "Owner",
+  roleAdmin: "Admin",
+  roleUser: "User",
+  profileMenu: "Account menu",
+  profileSettings: "Settings",
+  profileTeam: "Team",
+  signOut: "Sign out",
 } as const

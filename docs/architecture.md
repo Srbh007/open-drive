@@ -288,6 +288,7 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 | GET | /api/v1/folders/:folderId/files | S \| K:files:read | `page, limit, modifiedSince (ISO), type (image\|video\|audio\|document\|other or a mime prefix), recursive (bool)` | `File[]` newest first; meta `{page,limit,total}` | 400, 403, 404 |
 | GET | /api/v1/files/:fileId | S \| K:files:read | – | `File` | 403, 404 |
 | POST | /api/v1/files/:fileId/links | S \| K:links:create | `{ expiresInSeconds? 60–86400 = 3600 }` | `{ url, expiresAt }` | 403, 404, 422 (folder or Google-native file) |
+| POST | /api/v1/files/:fileId/public-link | S (edit right) \| K:links:create | `{ kind?: "raw" \| "image" = "raw" }` | `{ slug, kind, url, created, name }`: permanent `/r/<slug>/<name.ext>` or `/i/<slug>.<ext>`, same URL on repeat (docs/api-guide.md) | 403, 404, 422 (folder) |
 | GET | /api/v1/folders/:folderId/changes | S \| K:files:read | `cursor? (string), limit ≤ 100` | `{ changes: [{ id, type, occurredAt, file }], nextCursor }` | 403, 404, 410 (cursor older than retention) |
 | GET/POST | /api/v1/webhooks | S owner \| K:webhooks:manage | POST `{ url, events[], folderId }` | list (with `folderPath`) / `{ webhook, secret }` (secret once) | 400, 403, 422 |
 | DELETE | /api/v1/webhooks/:id | S owner \| K:webhooks:manage (own) | – | `{ id }` | 403, 404 |

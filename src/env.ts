@@ -13,6 +13,7 @@ const envSchema = z.object({
   // Kept a string so SKIP_ENV_VALIDATION builds see the same type; parsed by isOwnerEmail() in src/server/owner.ts.
   OWNER_EMAILS: z
     .string()
+    .default(() => process.env.OWNER_EMAIL ?? '')
     .refine((v) => {
       const list = v.split(",").map((e) => e.trim()).filter(Boolean);
       return list.length > 0 && list.every((e) => z.string().email().safeParse(e).success);

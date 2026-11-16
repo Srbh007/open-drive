@@ -9,7 +9,7 @@ import { env } from '@/env'
 import { db } from '@/server/db'
 import { driveAccounts, files, links } from '@/server/db/schema'
 import { AppError } from '@/server/api/errors'
-import type { UserRow } from '@/server/api/actor'
+import type { Actor, UserRow } from '@/server/api/actor'
 import { loadFileForActor, type FileRow } from '@/server/access'
 import { writeAudit } from '@/server/audit'
 import { getSettings } from '@/server/services/settings'
@@ -92,6 +92,15 @@ export async function createShareLink(user: UserRow, input: z.infer<typeof Creat
   const file = await loadFileForActor({ kind: 'user', user }, input.fileId, 'write')
   const config = await getSettings()
   const kind: LinkKind = input.kind ?? config.copy_link_default
+  return issueLink(file, kind, { createdBy: user.id, auditBy: user.id, expiresAt: expiryFor(kind, input.expiresInDays, config.copy_link_expiry_days), password: input.password })
+}
+
+/** Reuses the file's active link of this kind, or creates one (shared by the portal and the API). */
+async function issueLink(
+  file: FileRow,
+  kind: LinkKind,
+  opts: { createdBy: string | null; auditBy?: string; auditNote?: string; expiresAt: Date | null; password?: string },
+) {
   assertKindFits(kind, file)
 
   const [existing] = await db
@@ -108,12 +117,26 @@ export async function createShareLink(user: UserRow, input: z.infer<typeof Creat
     slug,
     kind,
     fileId: file.id,
-    createdBy: user.id,
-    expiresAt: expiryFor(kind, input.expiresInDays, config.copy_link_expiry_days),
-    passwordHash: input.password ? await hashPassword(input.password) : null,
+    createdBy: opts.createdBy,
+    expiresAt: opts.expiresAt,
+    passwordHash: opts.password ? await hashPassword(opts.password) : null,
   })
-  await writeAudit('link.create', file.id, user.id, slug)
+  await writeAudit('link.create', opts.auditNote ? `${file.id} ${opts.auditNote}` : file.id, opts.auditBy, slug)
   return { slug, kind, url: linkUrl(kind, slug, file), created: true, name: file.title ?? file.name }
+}
+
+export const PublicLinkSchema = z.object({ kind: z.enum(['raw', 'image']).default('raw') }).default({ kind: 'raw' })
+
+/**
+ * Permanent public link for a file, for API keys (scope links:create) and signed-in users alike: `raw` =
+ * /r/<slug>/<name.ext> (real bytes and extension, e.g. for Amazon listings), `image` = /i/<slug>.<ext>. Calling it
+ * again returns the same URL. A key reaches only files inside its folders; making a file public needs edit rights.
+ */
+export async function createPublicLink(actor: Actor, fileId: string, input: z.infer<typeof PublicLinkSchema>) {
+  const file = await loadFileForActor(actor, fileId, 'write', { folder: false })
+  return actor.kind === 'user'
+    ? issueLink(file, input.kind, { createdBy: actor.user.id, auditBy: actor.user.id, expiresAt: null })
+    : issueLink(file, input.kind, { createdBy: null, auditNote: `key:${actor.key.id}`, expiresAt: null })
 }
 
 export const BULK_LINK_MAX = 500
