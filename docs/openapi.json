@@ -1680,6 +1680,125 @@
           }
         }
       }
+    },
+    "/api/v1/files/{fileId}/public-link": {
+      "post": {
+        "operationId": "createPublicLink",
+        "summary": "Permanent public raw (/r) or image (/i) link",
+        "x-scope": "links:create",
+        "description": "Creates, or returns the existing, permanent public link for a file inside the key's folders. kind raw (default) gives /r/<slug>/<filename.ext> with the real bytes and extension, e.g. for Amazon product images; kind image gives /i/<slug>.<ext>. Needs edit rights for users. Revoke it from the Links page.",
+        "parameters": [
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "raw",
+                      "image"
+                    ],
+                    "default": "raw"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Link created or reused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "slug",
+                        "kind",
+                        "url",
+                        "created",
+                        "name"
+                      ],
+                      "properties": {
+                        "slug": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "raw",
+                            "image"
+                          ]
+                        },
+                        "url": {
+                          "type": "string",
+                          "format": "uri",
+                          "example": "https://open-drive.electroglobal.in/r/AbCdEfGhIjKlMnOpQrStU/P-0142_main.jpg"
+                        },
+                        "created": {
+                          "type": "boolean"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
     }
   },
   "components": {

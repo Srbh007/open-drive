@@ -4,14 +4,13 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { signOut } from "next-auth/react"
-import { Home, Images, LayoutDashboard, Link2, LogOut, Monitor, Pin, Settings, Star, UploadCloud, Users, X } from "lucide-react"
+import { Home, Images, LayoutDashboard, Link2, Monitor, Pin, Settings, Star, UploadCloud, Users, X } from "lucide-react"
 import { MSG } from "@/lib/messages"
 import { cn } from "@/lib/utils"
-import { clearPwaCache } from "@/components/pwa/clear-cache"
 import { DiskItem } from "./NavTree"
 import { useExplorerStore } from "./store"
 import { isAdminRole, useDrives, useMe } from "./use-explorer-data"
+import { ProfileMenu } from "./ProfileMenu"
 import type { ExplorerLocation } from "./location"
 
 type NavLink = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; pinned?: boolean; admin?: boolean }
@@ -101,14 +100,8 @@ export function NavPane({ location }: { location: ExplorerLocation }) {
         <ThisPc location={location} pathname={pathname} />
         <hr className="my-2 border-border" />
         <ul>{ADMIN.filter((l) => !l.admin || admin).map((l) => <LinkRow key={l.href} link={l} pathname={pathname} />)}</ul>
-        <div className="mt-auto pt-2">
-          <button
-            type="button"
-            className="od-focus od-touch flex h-8 w-full items-center gap-2 rounded-sm px-2 text-sm text-muted-foreground hover:bg-accent"
-            onClick={() => { clearPwaCache(); void signOut({ callbackUrl: "/login" }) }}
-          >
-            <LogOut className="h-4 w-4" aria-hidden /> Sign out
-          </button>
+        <div className="mt-auto border-t border-border pt-2">
+          <ProfileMenu me={me} isAdmin={admin} />
         </div>
       </aside>
     </>
