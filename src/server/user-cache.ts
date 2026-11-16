@@ -12,14 +12,35 @@ const USER_CACHE_MS = 10_000
 const USER_CACHE_MAX = 1000
 const userCache = new Map<string, { row: UserRow; until: number }>()
 
-/** Drops a cached user row after a role, status, password or team change. */
+// Per-user access data (scope, managed Drives, team members) for the same 10 s window (perf, spec §10). Keys are
+// "<userId>:<kind>"; forgetUser clears them together with the row.
+const accessCache = new Map<string, { value: Promise<unknown>; until: number }>()
+
+/** Drops a cached user row and access data after a role, status, password, grant or team change. */
 export function forgetUser(userId: string): void {
   userCache.delete(userId)
+  for (const key of accessCache.keys()) if (key.startsWith(`${userId}:`)) accessCache.delete(key)
 }
 
 /** Test helper. */
 export function clearUserCache(): void {
   userCache.clear()
+  accessCache.clear()
+}
+
+/**
+ * Caches one user's access data in this instance for USER_CACHE_MS. A failed load is not kept. Changes made on
+ * another instance reach this one within that window (same trade-off as the user row).
+ */
+export function userAccessMemo<T>(userId: string, kind: string, load: () => Promise<T>): Promise<T> {
+  const key = `${userId}:${kind}`
+  const hit = accessCache.get(key)
+  if (hit && hit.until > Date.now()) return hit.value as Promise<T> // one kind always stores one type
+  if (accessCache.size >= USER_CACHE_MAX * 3) accessCache.clear()
+  const value = load()
+  accessCache.set(key, { value, until: Date.now() + USER_CACHE_MS })
+  value.catch(() => accessCache.delete(key))
+  return value
 }
 
 export async function loadUserRow(userId: string): Promise<UserRow | undefined> {

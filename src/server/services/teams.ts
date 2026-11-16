@@ -86,6 +86,9 @@ export async function createTeam(actor: UserRow, input: z.infer<typeof TeamInput
 
 export async function updateTeam(actor: UserRow, id: string, input: z.infer<typeof TeamPatchSchema>) {
   assertOwner(actor)
+  const [before] = await db.select({ adminId: teams.adminId }).from(teams).where(eq(teams.id, id)).limit(1)
+  if (before) forgetUser(before.adminId)
+  if (input.adminId) forgetUser(input.adminId)
   if (input.adminId) await assertAdminUser(input.adminId)
   const rows = await db
     .update(teams)
@@ -99,7 +102,8 @@ export async function updateTeam(actor: UserRow, id: string, input: z.infer<type
 
 export async function deleteTeam(actor: UserRow, id: string) {
   assertOwner(actor)
-  const rows = await db.delete(teams).where(eq(teams.id, id)).returning({ id: teams.id })
+  const rows = await db.delete(teams).where(eq(teams.id, id)).returning({ id: teams.id, adminId: teams.adminId })
+  for (const r of rows) forgetUser(r.adminId)
   if (rows.length === 0) throw new AppError('NOT_FOUND', 'Team not found')
   await writeAudit('team.delete', id, actor.id)
   return { id }
@@ -126,6 +130,7 @@ export async function addMember(actor: UserRow, teamId: string, input: z.infer<t
   if (!target) throw new AppError('NOT_FOUND', 'No account with this email; ask them to sign up first')
   if (target.role !== 'user') throw new AppError('UNPROCESSABLE', 'Only users can be team members')
   await db.insert(teamMembers).values({ teamId: team.id, userId: target.id, addedBy: actor.id }).onConflictDoNothing()
+  forgetUser(team.adminId)
   await writeAudit('team.member_add', `${team.id}:${target.id}`, actor.id)
   return teamById(team.id)
 }
@@ -133,6 +138,7 @@ export async function addMember(actor: UserRow, teamId: string, input: z.infer<t
 export async function removeMember(actor: UserRow, teamId: string, userId: string) {
   const team = await manageableTeam(actor, teamId)
   await db.delete(teamMembers).where(and(eq(teamMembers.teamId, team.id), eq(teamMembers.userId, userId)))
+  forgetUser(team.adminId)
   await writeAudit('team.member_remove', `${team.id}:${userId}`, actor.id)
   return teamById(team.id)
 }

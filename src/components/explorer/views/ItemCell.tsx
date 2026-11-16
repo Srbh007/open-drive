@@ -6,6 +6,7 @@ import { driveColor } from "@/lib/drive-color"
 import { formatBytes, formatDate } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type { DriveSummary, FileItem } from "@/lib/types"
+import { isTempId } from "../optimistic"
 import { FileTypeIcon } from "../icons/FileTypeIcon"
 import { fileKind, typeLabel } from "../icons/file-kind"
 import type { ViewLayout } from "./layout"
@@ -142,6 +143,7 @@ function CellBody(props: CellProps) {
 /** Memoised so a selection change re-renders only the cells whose state changed (performance.md #8). */
 export const ItemCell = React.memo(function ItemCell(props: CellProps) {
   const { item, selected, focused, isCut } = props
+  const pending = isTempId(item.id) // placeholder folder waiting for the server
   return (
     <div
       role="gridcell"
@@ -150,7 +152,8 @@ export const ItemCell = React.memo(function ItemCell(props: CellProps) {
       aria-label={item.name}
       tabIndex={focused ? 0 : -1}
       data-cut={isCut}
-      className="od-item od-touch h-full w-full cursor-default text-base"
+      aria-busy={pending || undefined}
+      className={cn("od-item od-touch h-full w-full cursor-default text-base", pending && "pointer-events-none opacity-50")}
     >
       <CellBody {...props} />
     </div>

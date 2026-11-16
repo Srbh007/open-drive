@@ -1,5 +1,6 @@
 // Purpose: write side of the explorer — rename, move, trash, new folder, batch cut/paste, Edit in Google (prd F6, F12, F13).
 import 'server-only'
+import { deferWork } from '@/server/defer'
 import { and, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/server/db'
@@ -44,7 +45,7 @@ async function googlePatch(file: FileRow, body: object, params: Record<string, s
   if (res.status === 404) throw new AppError('NOT_FOUND', 'File not found in Google Drive')
   if (!res.ok) throw new AppError('UPSTREAM_ERROR', 'Google Drive refused the change')
   const google = (await res.json()) as GoogleFile // shape fixed by the fields parameter
-  const [row] = await upsertIndexRows([parseGoogleFile(google, file.driveAccountId)])
+  const [row] = await upsertIndexRows([parseGoogleFile(google, file.driveAccountId)], { deferEvents: true })
   return row
 }
 
@@ -83,7 +84,7 @@ export async function patchFile(user: UserRow, id: string, input: z.infer<typeof
     }
     row = await googlePatch(row, input.name ? { name: input.name } : {}, params)
   }
-  await writeAudit('file.update', id, user.id)
+  await deferWork('audit', () => writeAudit('file.update', id, user.id))
   const [item] = await toFileItems([row])
   return item
 }
@@ -94,7 +95,7 @@ export async function trashFiles(user: UserRow, ids: string[]) {
   const rows = await Promise.all(ids.map((id) => loadFileForActor(actor, id, 'write')))
   for (const row of rows) await googlePatch(row, { trashed: true })
   await revokeLinksForFiles(ids)
-  await writeAudit('file.trash', ids.join(','), user.id)
+  await deferWork('audit', () => writeAudit('file.trash', ids.join(','), user.id))
   return { ids }
 }
 
@@ -119,7 +120,7 @@ export async function moveFiles(user: UserRow, ids: string[], targetFolderId: st
     await googlePatch(row, {}, { addParents: dest, ...(row.parentProviderId ? { removeParents: row.parentProviderId } : {}) })
     moved.push(id)
   }
-  await writeAudit('file.move', moved.join(','), user.id)
+  await deferWork('audit', () => writeAudit('file.move', moved.join(','), user.id))
   return { ids: moved }
 }
 
@@ -179,8 +180,8 @@ export async function createFolderIn(driveAccountId: string, parentProviderId: s
   })
   if (!res.ok) throw new AppError('UPSTREAM_ERROR', 'Google Drive could not create the folder')
   const google = (await res.json()) as GoogleFile // shape fixed by the fields parameter
-  const [row] = await upsertIndexRows([parseGoogleFile(google, driveAccountId)])
-  await writeAudit('folder.create', row.id, userId)
+  const [row] = await upsertIndexRows([parseGoogleFile(google, driveAccountId)], { deferEvents: true })
+  await deferWork('audit', () => writeAudit('folder.create', row.id, userId))
   const [item] = await toFileItems([row])
   return item
 }

@@ -4,7 +4,8 @@ import { auth } from "@/server/auth"
 
 // Exact public page prefixes; everything else needs a signed-in, approved user.
 const PUBLIC_PREFIXES = ["/s/", "/i/", "/r/", "/d/"]
-const PUBLIC_PATHS = new Set(["/login", "/offline", "/manifest.webmanifest", "/robots.txt", "/sw.js"])
+// /privacy and /terms must open without sign-in: Google's OAuth review and the consent screen link to them.
+const PUBLIC_PATHS = new Set(["/login", "/offline", "/privacy", "/terms", "/manifest.webmanifest", "/robots.txt", "/sw.js"])
 
 function isPublic(pathname: string): boolean {
   return PUBLIC_PATHS.has(pathname) || PUBLIC_PREFIXES.some((p) => pathname.startsWith(p)) || pathname.startsWith("/icons/")

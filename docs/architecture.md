@@ -357,7 +357,7 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 | GET | /api/v1/public/s/:slug/download | P + unlock cookie | (`/api/s/[slug]/download`) |
 | POST | /api/v1/public/s/:slug/unlock | P | Password unlock |
 | POST | /api/v1/public/s/:slug/upload-session · upload-complete | P edit link | Guest upload |
-| GET | /api/v1/cron/sync · webhooks · watch-renew · cleanup | CRON | Schedules in `vercel.json` |
+| GET | /api/v1/cron/sync · webhooks · watch-renew · cleanup | CRON | `vercel.json` (Hobby: daily only) schedules cleanup 02:30 UTC and watch-renew 03:00 UTC; sync and webhooks run on Google push and after() |
 | POST | /api/v1/google/push | G | Drive push → sync that Drive |
 
 **Compatibility decision:** the UI and API ship in one Vercel deployment, so old `/api/*` paths are removed in the same PR (no aliases). The service-worker cache name is bumped so installed PWAs reload. Public `/s/` and `/i/` URLs do not change.

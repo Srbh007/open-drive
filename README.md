@@ -40,7 +40,7 @@ openssl rand -hex 32      # CRON_SECRET
 openssl rand -hex 32      # API_KEY_PEPPER
 openssl rand -hex 32      # DOWNLOAD_SIGNING_KEY
 ```
-`OWNER_EMAILS=sharmasaurabh2604@gmail.com,saurabh.electroglobal@gmail.com` (comma-separated) · `NEXT_PUBLIC_APP_URL=https://<your-domain>` (no trailing slash).
+`OWNER_EMAILS=sharmasaurabh2604@gmail.com` (comma-separated) · `NEXT_PUBLIC_APP_URL=https://<your-domain>` (no trailing slash).
 The full list with comments is in `.env.example`.
 
 ### 1.5 Vercel

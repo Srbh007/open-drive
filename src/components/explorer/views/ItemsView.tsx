@@ -9,6 +9,7 @@ import { AlertTriangle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { MSG } from "@/lib/messages"
 import type { DriveSummary, FileItem, SortDir as FileSortDir, SortKey as FileSortKey, ViewMode } from "@/lib/types"
+import { isTempId } from "../optimistic"
 import { useExplorerStore } from "../store"
 import { COARSE_QUERY, NARROW_QUERY, useElementWidth, useHydrated, useMediaQuery } from "../use-media"
 import { DetailsHeader } from "./DetailsHeader"
@@ -80,7 +81,7 @@ function useHoverPrefetch(itemById: Map<string, FileItem>, sort: { key: FileSort
     const item = id ? itemById.get(id) : undefined
     if (pending.current?.item.id === item?.id) return
     clearPending()
-    if (!item) return
+    if (!item || isTempId(item.id)) return
     if (item.isFolder) {
       void prefetchFolder(item.driveAccountId, item.id, sort).catch(() => undefined)
       return

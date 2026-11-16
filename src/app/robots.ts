@@ -2,5 +2,6 @@
 import type { MetadataRoute } from "next"
 
 export default function robots(): MetadataRoute.Robots {
-  return { rules: [{ userAgent: "*", disallow: "/" }] }
+  // Private portal: nothing is indexed except the public legal pages Google's OAuth review must reach.
+  return { rules: [{ userAgent: "*", allow: ["/privacy", "/terms"], disallow: "/" }] }
 }

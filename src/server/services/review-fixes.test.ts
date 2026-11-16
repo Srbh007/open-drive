@@ -9,7 +9,7 @@ import { fileEvents, links, syncState, webhookDeliveries, webhooks } from '@/ser
 let db: TestDb
 let googleState: Record<string, { trashed?: boolean; parents?: string[]; version: number }> = {}
 vi.mock('@/server/db', () => ({ db: lazyDb(() => db) }))
-vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: () => undefined }))
+vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: () => { throw new Error('outside a request') } })) // deferred work (defer.ts) then runs inline
 vi.mock('@/server/google/tokens', () => ({ getAccessToken: vi.fn(async () => 't') }))
 // Fake Google PATCH: applies trashed/addParents and echoes the file back with a new version.
 vi.mock('@/server/google/drive', () => ({

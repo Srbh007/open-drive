@@ -7,6 +7,7 @@ import { MSG } from "@/lib/messages"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { ClearSavedData } from "@/components/pwa/ClearSavedData"
+import Link from "next/link"
 
 // Demo users created by `pnpm demo` (scripts/demo.ts); "owner" is resolved by the server, never here.
 const DEMO_ACCOUNTS = [
@@ -68,6 +69,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           </form>
           <p className="mt-4 text-center text-sm text-muted-foreground">
             Uses your email and profile to set up your account.
+          </p>
+          <p className="mt-2 text-center text-xs text-muted-foreground">
+            <Link href="/privacy" className="underline">Privacy Policy</Link> · <Link href="/terms" className="underline">Terms of Service</Link>
           </p>
           {DEMO_LOGIN_ENABLED && (
             <div className="mt-6 border-t border-border pt-4">

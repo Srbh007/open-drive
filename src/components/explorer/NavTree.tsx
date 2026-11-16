@@ -10,6 +10,7 @@ import type { DriveSummary } from "@/lib/types"
 import { DiskIcon, FolderIcon } from "./icons/FileTypeIcon"
 import { locationHref } from "./location"
 import { useFolderItems } from "./use-explorer-data"
+import { isTempId } from "./optimistic"
 
 const BY_NAME = { key: "name", dir: "asc" } as const
 const INDENT_PX = 14
@@ -45,7 +46,8 @@ function TreeRow({ href, label, depth, expanded, onToggle, active, icon, childre
 
 function FolderChildren({ driveId, folderId, depth, activeFolderId }: { driveId: string; folderId: string | null; depth: number; activeFolderId: string | null }) {
   const q = useFolderItems(driveId, folderId, BY_NAME, { foldersOnly: true })
-  const folders = q.data?.pages.flatMap((p) => p.data) ?? []
+  // A new folder still being created has a temporary id the server does not know: keep it out of the tree.
+  const folders = (q.data?.pages.flatMap((p) => p.data) ?? []).filter((f) => !isTempId(f.id))
   if (q.isLoading) return <div className="h-7 animate-pulse rounded-sm bg-muted" style={{ marginLeft: depth * INDENT_PX + 24 }} aria-hidden />
   if (q.isError) {
     return (

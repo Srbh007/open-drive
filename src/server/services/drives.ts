@@ -5,7 +5,7 @@ import { randomBytes, createHash } from 'node:crypto'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/server/db'
-import { driveAccounts, files, syncState } from '@/server/db/schema'
+import { driveAccounts, files, syncState, teamMembers, teams } from '@/server/db/schema'
 import { AppError } from '@/server/api/errors'
 import type { UserRow } from '@/server/api/actor'
 import { accessibleDriveIds, assertDriveManager, userScope, visibleFilesSql } from '@/server/access'
@@ -14,6 +14,7 @@ import { writeAudit } from '@/server/audit'
 import { log } from '@/server/log'
 import { exchangeCode, getDriveAbout, getGoogleProfile, getRootFolderId, revokeToken } from '@/server/google/oauth'
 import { forgetAccessToken } from '@/server/google/tokens'
+import { forgetUser } from '@/server/user-cache'
 import { toFileItems } from '@/server/services/items'
 
 export const DRIVE_COLOR_COUNT = 8
@@ -40,13 +41,14 @@ const PUBLIC_COLUMNS = {
  */
 export async function listDrivesForUser(user: UserRow) {
   const scope = await userScope(user)
-  const ids = await accessibleDriveIds(user)
-  if (ids.length === 0) return []
+  // The owner sees every Drive: no id list needed, which saves a query.
+  const ids = scope.all ? null : await accessibleDriveIds(user)
+  if (ids && ids.length === 0) return []
   const rows = await db
     .select(PUBLIC_COLUMNS)
     .from(driveAccounts)
     .leftJoin(syncState, eq(syncState.driveAccountId, driveAccounts.id))
-    .where(inArray(driveAccounts.id, ids))
+    .where(ids ? inArray(driveAccounts.id, ids) : undefined)
     .orderBy(driveAccounts.createdAt)
   return rows.map((drive) => {
     const whole = scope.all || scope.drives.has(drive.id)
@@ -85,6 +87,7 @@ export async function disconnectDrive(actor: UserRow, id: string) {
   }
   await db.delete(driveAccounts).where(eq(driveAccounts.id, id))
   await forgetAccessToken(id)
+  forgetUser(actorId)
   await writeAudit('drive.disconnect', id, actorId)
   return { id }
 }
@@ -143,24 +146,30 @@ export async function completeDriveConnect(code: string, verifier: string, actor
     .insert(syncState)
     .values({ driveAccountId: account.id, status: 'initial' })
     .onConflictDoUpdate({ target: syncState.driveAccountId, set: { status: 'initial', error: null, scanPageToken: null, pageToken: null } })
+  forgetUser(actorId) // the new Drive shows at once for the person who connected it and their team admins
+  const leads = await db.select({ adminId: teams.adminId }).from(teamMembers).innerJoin(teams, eq(teams.id, teamMembers.teamId)).where(eq(teamMembers.userId, actorId))
+  for (const lead of leads) forgetUser(lead.adminId)
   await writeAudit('drive.connect', account.id, actorId)
   return account.id
 }
 
 export async function dashboardFor(user: UserRow) {
-  const drives = await listDrivesForUser(user)
-  const ids = drives.map((d) => d.id)
+  const scope = await userScope(user)
+  // Drives and recent files load side by side; recent files are limited by the same visibility rule (whole Drives
+  // or granted folders), so they never need the Drive list first.
+  const [drives, recent] = await Promise.all([
+    listDrivesForUser(user),
+    db
+      .select()
+      .from(files)
+      .where(and(visibleFilesSql(scope), eq(files.isFolder, false), eq(files.trashed, false)))
+      .orderBy(desc(files.modifiedAt))
+      .limit(12),
+  ])
   const totals = drives.reduce(
     (acc, d) => ({ used: acc.used + Number(d.quotaUsed), total: acc.total + Number(d.quotaTotal ?? 0) }),
     { used: 0, total: 0 },
   )
-  if (ids.length === 0) return { drives, totalStorage: totals, recentFiles: [] }
-  // Recent files only from what this user may see (whole Drives or granted folders).
-  const recent = await db
-    .select()
-    .from(files)
-    .where(and(inArray(files.driveAccountId, ids), visibleFilesSql(await userScope(user)), eq(files.isFolder, false), eq(files.trashed, false)))
-    .orderBy(desc(files.modifiedAt))
-    .limit(12)
+  if (drives.length === 0) return { drives, totalStorage: totals, recentFiles: [] }
   return { drives, totalStorage: totals, recentFiles: await toFileItems(recent) }
 }

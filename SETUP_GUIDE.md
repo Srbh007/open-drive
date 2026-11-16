@@ -88,7 +88,7 @@ openssl rand -hex 32      # DOWNLOAD_SIGNING_KEY
 | `CRON_SECRET` | generated |
 | `API_KEY_PEPPER` | generated. Changing it invalidates every API key. |
 | `DOWNLOAD_SIGNING_KEY` | generated. Changing it kills every outstanding `/d` link, which is safe since they last 24 h at most. |
-| `OWNER_EMAILS` | `sharmasaurabh2604@gmail.com,saurabh.electroglobal@gmail.com` (comma-separated; these addresses become owners on first sign-in) |
+| `OWNER_EMAILS` | `sharmasaurabh2604@gmail.com` (comma-separated; these addresses become owners on first sign-in) |
 | `NEXT_PUBLIC_APP_URL` | `https://<domain>`, no trailing slash |
 
 **Never set `DEMO_LOGIN` on Vercel or any server.** It only exists for the local `pnpm demo`. The code refuses it on Vercel and on any non-localhost URL anyway.

@@ -11,6 +11,7 @@ import { copyShareLink, RAW_LINK_COPIED } from "@/lib/share-link"
 import type { FileItem, LinkKind } from "@/lib/types"
 import { commandStates, type CommandContext, type CommandId } from "./commands"
 import { locationHref, type ExplorerLocation } from "./location"
+import { isTempId, optimisticAddFolder, optimisticRename, placeholderFolder, restoreSnapshot, settleFolder } from "./optimistic"
 import { invertSelection, selectAll, useExplorerStore } from "./store"
 import { queryKeys } from "./use-explorer-data"
 
@@ -168,17 +169,30 @@ export function useExplorerCommands(deps: CommandDeps) {
     const { location, items } = depsRef.current
     if (!location.driveId) return
     const taken = new Set(items.map((f) => f.name.toLowerCase()))
-    const created = await api.post<FileItem>(API.folders, { driveId: location.driveId, parentId: location.folderId, name: uniqueName(MSG.newFolderName, taken) })
+    const name = uniqueName(MSG.newFolderName, taken)
+    // The folder appears at once as a dimmed placeholder; the server's folder replaces it, or it is removed on failure.
+    const temp = placeholderFolder(location.driveId, location.folderId, name)
+    await optimisticAddFolder(qc, temp)
+    let created: FileItem
+    try {
+      created = await api.post<FileItem>(API.folders, { driveId: location.driveId, parentId: location.folderId, name })
+    } catch (err) {
+      settleFolder(qc, temp, null)
+      refresh(location.driveId)
+      throw err
+    }
+    settleFolder(qc, temp, created)
     refresh(location.driveId)
     const store = useExplorerStore.getState()
     store.setSelection({ ids: new Set([created.id]), anchor: created.id, focus: created.id })
     store.setRenaming(created.id)
-  }, [refresh])
+  }, [refresh, qc])
 
   const execute = React.useCallback(
     async (id: CommandId, target: FileItem | undefined) => {
       const d = depsRef.current
-      const files = target ? [target] : selectedRef.current
+      // A placeholder folder still waiting for the server has no real id yet: it never reaches a command.
+      const files = (target ? [target] : selectedRef.current).filter((f) => !isTempId(f.id))
       const one = files.length === 1 ? files[0] : undefined
       const store = useExplorerStore.getState()
       const order = d.items.map((f) => f.id)
@@ -244,14 +258,18 @@ export function useExplorerCommands(deps: CommandDeps) {
       useExplorerStore.getState().setRenaming(null)
       if (trimmed === file.name) return
       if (!trimmed) return void toast.error(MSG.renameEmpty)
+      if (isTempId(file.id)) return
+      // The new name shows at once in every cached listing; a failed call puts the old data back.
+      const previous = await optimisticRename(qc, file, trimmed)
       try {
         await api.patch<FileItem>(API.file(file.id), { name: trimmed })
-        refresh(file.driveAccountId)
       } catch (err) {
+        restoreSnapshot(qc, previous)
         toast.error(errorMessage(err))
       }
+      refresh(file.driveAccountId)
     },
-    [refresh],
+    [refresh, qc],
   )
 
   return { states, selected, run, rename }

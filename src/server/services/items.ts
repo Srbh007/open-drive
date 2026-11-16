@@ -27,8 +27,15 @@ export const SearchQuerySchema = PageQuerySchema.extend({
   favorites: z.enum(['true', 'false']).default('false'),
 })
 
-/** Maps index rows to the client DTO, resolving parent Google ids to our ids in one query. */
-export async function toFileItems(rows: FileRow[]): Promise<FileItem[]> {
+/**
+ * Maps index rows to the client DTO, resolving parent Google ids to our ids in one query. `knownParent`: when every
+ * row sits in one folder the caller already loaded (a folder listing), its id is used directly — no lookup query.
+ * `id: null` = the Drive root (not indexed), so parentId is null.
+ */
+export async function toFileItems(rows: FileRow[], knownParent?: { providerFileId: string; id: string | null }): Promise<FileItem[]> {
+  if (knownParent && rows.every((r) => r.parentProviderId === knownParent.providerFileId)) {
+    return rows.map((row) => toItem(row, knownParent.id))
+  }
   // Group parent ids by Drive so the lookup uses the (drive_account_id, provider_file_id) index instead of a table scan.
   const byDrive = new Map<string, Set<string>>()
   for (const r of rows) {
@@ -45,7 +52,11 @@ export async function toFileItems(rows: FileRow[]): Promise<FileItem[]> {
       .where(or(...[...byDrive].map(([driveId, ids]) => and(eq(files.driveAccountId, driveId), inArray(files.providerFileId, [...ids])))))
     for (const p of parents) parentMap.set(`${p.driveAccountId}:${p.providerFileId}`, p.id)
   }
-  return rows.map((row) => ({
+  return rows.map((row) => toItem(row, row.parentProviderId ? (parentMap.get(`${row.driveAccountId}:${row.parentProviderId}`) ?? null) : null))
+}
+
+function toItem(row: FileRow, parentId: string | null): FileItem {
+  return {
     id: row.id,
     driveAccountId: row.driveAccountId,
     name: row.name,
@@ -59,8 +70,8 @@ export async function toFileItems(rows: FileRow[]): Promise<FileItem[]> {
     durationMs: row.durationMs,
     modifiedAt: row.modifiedAt,
     version: row.version,
-    parentId: row.parentProviderId ? (parentMap.get(`${row.driveAccountId}:${row.parentProviderId}`) ?? null) : null,
-  }))
+    parentId,
+  }
 }
 
 const SORT_COLUMNS = { name: files.name, modifiedAt: files.modifiedAt, size: files.size, type: files.mimeType } as const
@@ -98,14 +109,17 @@ async function grantedRoots(scope: UserScope, driveId: string, q: z.infer<typeof
 
 /** Children of a folder (or the Drive root), folders first, paged — never a live Google call. */
 export async function listItems(user: UserRow, driveId: string, q: z.infer<typeof ItemsQuerySchema>) {
-  const scope = await userScope(user)
-  const [drive] = await db.select({ rootFolderId: driveAccounts.rootFolderId }).from(driveAccounts).where(eq(driveAccounts.id, driveId)).limit(1)
+  // Scope, Drive and the opened folder load side by side (one round trip instead of three).
+  const [scope, [drive], folder] = await Promise.all([
+    userScope(user),
+    db.select({ rootFolderId: driveAccounts.rootFolderId }).from(driveAccounts).where(eq(driveAccounts.id, driveId)).limit(1),
+    // Folder grants are checked against the real row (and its ancestors), never the client's driveId.
+    q.parent ? loadFileForActor({ kind: 'user', user }, q.parent, 'read', { folder: true }) : Promise.resolve(null),
+  ])
   if (!drive) throw new AppError('NOT_FOUND', 'Drive not found')
 
   let parentProviderId = drive.rootFolderId
-  if (q.parent) {
-    // Folder grants are checked against the real row (and its ancestors), never the client's driveId.
-    const folder = await loadFileForActor({ kind: 'user', user }, q.parent, 'read', { folder: true })
+  if (folder) {
     if (folder.driveAccountId !== driveId) throw new AppError('NOT_FOUND', 'Folder not found')
     parentProviderId = folder.providerFileId
   } else if (!scope.all && !scope.drives.has(driveId)) {
@@ -129,7 +143,8 @@ export async function listItems(user: UserRow, driveId: string, q: z.infer<typeo
       .offset(pageOffset(q)),
     db.select({ count: sql<number>`count(*)::int` }).from(files).where(where),
   ])
-  return paged(await toFileItems(rows), { page: q.page, limit: q.limit, total: count })
+  const items = await toFileItems(rows, { providerFileId: parentProviderId, id: folder?.id ?? null })
+  return paged(items, { page: q.page, limit: q.limit, total: count })
 }
 
 export const KIND_FILTERS: Record<string, SQL> = {
