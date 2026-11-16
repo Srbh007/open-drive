@@ -4,6 +4,16 @@
   ],
   "installCommand": "pnpm install",
   "buildCommand": "pnpm build",
+  "crons": [
+    {
+      "path": "/api/v1/cron/cleanup",
+      "schedule": "30 2 * * *"
+    },
+    {
+      "path": "/api/v1/cron/watch-renew",
+      "schedule": "0 3 * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

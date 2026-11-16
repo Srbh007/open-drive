@@ -8,7 +8,7 @@ import { driveAccounts, files, teamMembers, teams, userDriveAccess, userFolderAc
 import { AppError } from '@/server/api/errors';
 import type { Actor, UserRow } from '@/server/api/actor';
 import { ancestorsOf, descendantFolderIdsSql, isWithinFolders } from '@/server/folder-scope';
-import { requestMemo } from '@/server/request-cache';
+import { userAccessMemo } from '@/server/user-cache';
 
 export type FileRow = typeof files.$inferSelect;
 export type Need = 'read' | 'write';
@@ -23,7 +23,7 @@ function isOwner(user: UserRow): boolean {
 
 /** Members of every team this admin leads who are still plain users (a member promoted to admin drops out). */
 export function ledUserIds(user: UserRow): Promise<Set<string>> {
-  return requestMemo(`led:${user.id}`, async () => {
+  return userAccessMemo(user.id, `led:${user.role}`, async () => {
     if (user.role !== 'admin') return new Set<string>();
     const rows = await db
       .selectDistinct({ id: teamMembers.userId })
@@ -40,7 +40,7 @@ export function ledUserIds(user: UserRow): Promise<Set<string>> {
  * Drives connected by members of the teams they lead. The owner manages every Drive.
  */
 export function manageableDriveIds(user: UserRow): Promise<string[] | 'all'> {
-  return requestMemo(`manage:${user.id}`, async () => {
+  return userAccessMemo(user.id, `manage:${user.role}`, async () => {
     if (isOwner(user)) return 'all' as const;
     const creators = [user.id, ...(await ledUserIds(user))];
     const rows = await db.select({ id: driveAccounts.id }).from(driveAccounts).where(inArray(driveAccounts.createdBy, creators));
@@ -53,9 +53,9 @@ export async function assertDriveManager(user: UserRow, driveAccountId: string):
   if (ids !== 'all' && !ids.includes(driveAccountId)) throw new AppError('FORBIDDEN', 'You cannot manage this Drive');
 }
 
-/** The user's reach, loaded once per API request (request cache): managed Drives (write) plus grants. */
+/** The user's reach (10 s instance cache, cleared by forgetUser): managed Drives (write) plus grants. */
 export function userScope(user: UserRow): Promise<UserScope> {
-  return requestMemo(`scope:${user.id}`, () => loadScope(user));
+  return userAccessMemo(user.id, `scope:${user.role}`, () => loadScope(user));
 }
 
 async function loadScope(user: UserRow): Promise<UserScope> {

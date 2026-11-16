@@ -3,6 +3,8 @@ import * as React from "react"
 import { useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { api } from "@/lib/api-client"
 import { API } from "@/lib/api-routes"
+import { SHELL_QUERY_KEYS } from "@/lib/shell-query-keys"
+import { isTempId } from "./optimistic"
 import type { CurrentUser, DriveSummary, FileItem, SortDir, SortKey } from "@/lib/types"
 import { backgroundLoadingAllowed } from "@/lib/prefetch-file"
 import { whenIdle } from "@/lib/idle"
@@ -10,8 +12,8 @@ import { whenIdle } from "@/lib/idle"
 export const PAGE_SIZE = 100
 
 export const queryKeys = {
-  me: ["me"] as const,
-  drives: ["drives"] as const,
+  me: SHELL_QUERY_KEYS.me,
+  drives: SHELL_QUERY_KEYS.drives,
   itemsOfDrive: (driveId: string) => ["items", driveId] as const,
   items: (driveId: string, folderId: string | null, sort: { key: SortKey; dir: SortDir }, foldersOnly = false) =>
     ["items", driveId, folderId ?? "root", sort.key, sort.dir, foldersOnly] as const,
@@ -97,7 +99,7 @@ export const LOOKAHEAD_FOLDERS = 8
  */
 export function useLookaheadFolders(items: readonly FileItem[], sort: Sort, enabled: boolean) {
   const prefetch = usePrefetchFolder()
-  const folderKey = items.filter((i) => i.isFolder).slice(0, LOOKAHEAD_FOLDERS).map((i) => `${i.driveAccountId}/${i.id}`).join(",")
+  const folderKey = items.filter((i) => i.isFolder && !isTempId(i.id)).slice(0, LOOKAHEAD_FOLDERS).map((i) => `${i.driveAccountId}/${i.id}`).join(",")
   React.useEffect(() => {
     if (!enabled || !folderKey || !backgroundLoadingAllowed()) return
     let cancelled = false

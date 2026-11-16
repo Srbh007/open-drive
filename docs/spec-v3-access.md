@@ -130,7 +130,7 @@ this user is a member of) and `hasPassword: boolean` only in `/me`.
 - Sessions: `users.session_version` (migration 0005) is raised on password change and first Google link; older
   tokens are refused (API 401, jwt callback signs out). Admins add only pending, unteamed sign-ups to teams.
 - Env `OWNER_EMAILS` (comma separated, ≥ 1 valid email, lower-cased) replaces `OWNER_EMAIL`.
-  Value for this deployment: `sharmasaurabh2604@gmail.com,saurabh.electroglobal@gmail.com`.
+  Value for this deployment: `sharmasaurabh2604@gmail.com`.
 - `src/server/password.ts`: `hashPassword(pw)` → `scrypt$16384$8$1$<salt b64url>$<hash b64url>` (64-byte key,
   16-byte salt); `verifyPassword(pw, stored)` timing-safe; `PasswordSchema = z.string().min(8).max(200)`.
 - `src/server/services/auth-credentials.ts`:

@@ -4,9 +4,12 @@ Newest entries on top. Add a line the same day you learn something.
 
 ## Decisions
 
+- 2026-11-16 · Only owner address: sharmasaurabh2604@gmail.com (the second address was removed from OWNER_EMAILS). An account already promoted stays owner until changed in the database — the API never demotes the owner · by: owner
+- 2026-11-16 · Speed: per-user access data cached 10 s per instance (`userAccessMemo`, cleared by `forgetUser`); rename/move/new-folder/trash write change events and audit rows after the response (`defer.ts`); listings load scope, Drive and folder in parallel and skip the parent lookup; /me, drives and dashboard queries run in parallel; daily cleanup cron also keeps the Supabase free project awake · by: owner
+
 - 2026-11-15 · Upstash Redis removed (OD-130): TTL store = process memory over Postgres UNLOGGED tables `cache_entries` (Google access tokens, encrypted, single-flight refresh) and `rate_limits` (fixed window, one atomic upsert; over-limit keys refused from memory). A delete only reaches other instances' memory when their entry expires · why: owner request; one less service and network hop · by: owner
 - 2026-11-15 · Vercel functions pinned to `bom1` (Mumbai) next to Supabase `ap-south-1` · why: default `iad1` added ~200 ms per DB round trip, ~5 trips per request · by: owner review
-- 2026-11-15 · v3.0 target model: roles user/admin/owner only, teams led by one admin, every user connects own Drives, email+password and Google on one account, owner addresses in `OWNER_EMAILS` (2 addresses) get owner on first sign-in — server-only (plan in task.md) · by: owner
+- 2026-11-15 · v3.0 target model: roles user/admin/owner only, teams led by one admin, every user connects own Drives, email+password and Google on one account, owner addresses in `OWNER_EMAILS` get owner on first sign-in — server-only (plan in task.md) · by: owner
 
 - 2026-11-10 · Instant open = preload on intent (hover 150 ms, selection, idle look-ahead, viewer neighbours) + short private browser caching + PDF.js range loading; no service-worker file cache yet (optional later) · by: CEO/CTO
 - 2026-11-10 · Owner identity is enforced only server-side (`isOwnerEmail` in auth.ts); pages never reference OWNER_EMAIL; owner cannot be demoted/suspended/removed; no 2FA · by: CEO

@@ -25,6 +25,7 @@ vi.mock('@/server/google/oauth', () => ({
 }))
 vi.stubEnv('ENCRYPTION_KEY', Buffer.alloc(32, 7).toString('base64'))
 
+const { clearUserCache } = await import('@/server/user-cache')
 const { accessibleDriveIds, assertDriveAccess, userScope, manageableDriveIds, ledUserIds } = await import('./access')
 const { listUsers, updateUser, getDriveAccess, setDriveAccess, DriveAccessListSchema } = await import('./services/users')
 const { updateDrive, disconnectDrive, completeDriveConnect } = await import('./services/drives')
@@ -96,6 +97,7 @@ describe('Drive visibility', () => {
     await expect(assertDriveAccess(adminA, d2.id, 'write')).resolves.toBeUndefined()
     await expect(assertDriveAccess(adminB, d2.id, 'write')).resolves.toBeUndefined()
     await db.delete(teamMembers).where(eq(teamMembers.userId, m2.id))
+    clearUserCache() // direct DB change skips the services that clear the 10 s access cache
     await expect(assertDriveAccess(adminA, d2.id, 'read')).rejects.toMatchObject({ status: 403 })
   })
 
@@ -124,6 +126,7 @@ describe('a member promoted to admin', () => {
     expect((await manageableDriveIds(adminA)) as string[]).toContain(d1.id)
     expect((await ledUserIds(adminA)).has(m1.id)).toBe(true)
     await db.update(users).set({ role: 'admin' }).where(eq(users.id, m1.id))
+    clearUserCache() // direct DB change skips updateUser, which clears it
     expect((await ledUserIds(adminA)).has(m1.id)).toBe(false)
     expect((await manageableDriveIds(adminA)) as string[]).not.toContain(d1.id)
   })

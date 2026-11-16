@@ -1,5 +1,6 @@
 // Purpose: turn Google Drive file metadata into index rows and keep the index + event log in step (prd F4, F15, F17).
 import 'server-only'
+import { deferWork } from '@/server/defer'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '@/server/db'
 import { files } from '@/server/db/schema'
@@ -78,7 +79,8 @@ const UPSERT_SET = {
  * Upserts rows and records created/updated/deleted events for real changes only
  * (a row whose Drive version did not move produces no event).
  */
-export async function upsertIndexRows(values: FileInsert[], extra: { title?: string | null; silent?: boolean } = {}): Promise<FileRow[]> {
+/** `deferEvents`: portal edits record their change events after the response (see defer.ts); sync stays inline. */
+export async function upsertIndexRows(values: FileInsert[], extra: { title?: string | null; silent?: boolean; deferEvents?: boolean } = {}): Promise<FileRow[]> {
   if (values.length === 0) return []
   const driveId = values[0].driveAccountId
   const before = await db
@@ -109,7 +111,8 @@ export async function upsertIndexRows(values: FileInsert[], extra: { title?: str
       events.push({ row, type: 'updated', prevParentProviderId: old.parentProviderId })
     }
   }
-  await recordEvents(events)
+  if (extra.deferEvents) await deferWork('index-events', () => recordEvents(events))
+  else await recordEvents(events)
   return rows
 }
 

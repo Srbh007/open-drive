@@ -17,7 +17,7 @@ const ROOT = path.resolve(__dirname, '..')
 const NEXT_BIN = path.join(ROOT, 'node_modules', 'next', 'dist', 'bin', 'next')
 // Outside the repo and without spaces: Postgres' initdb on Windows fails in paths like "open drive".
 const DATA_DIR = process.env.DEMO_DB_DIR ?? path.join(os.homedir(), '.opendrive-demo-db')
-const OWNER_EMAILS = process.env.OWNER_EMAILS ?? 'sharmasaurabh2604@gmail.com,saurabh.electroglobal@gmail.com'
+const OWNER_EMAILS = process.env.OWNER_EMAILS ?? 'sharmasaurabh2604@gmail.com'
 const [OWNER_EMAIL] = OWNER_EMAILS.split(',')
 const FOLDER = 'application/vnd.google-apps.folder'
 

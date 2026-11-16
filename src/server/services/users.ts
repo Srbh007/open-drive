@@ -4,7 +4,7 @@ import 'server-only';
 import { and, asc, eq, inArray, notInArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '@/server/db';
-import { driveAccounts, files, teamMembers, userCredentials, userDriveAccess, userFolderAccess, users } from '@/server/db/schema';
+import { driveAccounts, files, teamMembers, teams, userCredentials, userDriveAccess, userFolderAccess, users } from '@/server/db/schema';
 import { toApiFolder } from '@/server/services/api-files';
 import { AppError } from '@/server/api/errors';
 import type { UserRow } from '@/server/api/actor';
@@ -31,8 +31,12 @@ export function toPublicUser(u: UserRow, teamList: { id: string; name: string }[
 
 /** `/me`: the public user plus whether a password is set (Settings shows "set" or "change"). */
 export async function currentUser(u: UserRow) {
-  const [cred] = await db.select({ id: userCredentials.userId }).from(userCredentials).where(eq(userCredentials.userId, u.id)).limit(1);
-  const teamList = (await teamsOfUsers([u.id])).get(u.id) ?? [];
+  // Independent lookups run side by side: one database round trip instead of two.
+  const [[cred], teamMap] = await Promise.all([
+    db.select({ id: userCredentials.userId }).from(userCredentials).where(eq(userCredentials.userId, u.id)).limit(1),
+    teamsOfUsers([u.id]),
+  ]);
+  const teamList = teamMap.get(u.id) ?? [];
   return { ...toPublicUser(u, teamList), hasPassword: Boolean(cred) };
 }
 
@@ -85,6 +89,11 @@ export async function updateUser(actor: UserRow, targetId: string, input: z.infe
   }
   const [updated] = await db.update(users).set(updates).where(eq(users.id, targetId)).returning();
   forgetUser(targetId);
+  if (input.role) {
+    // A member promoted to admin leaves their team admins' reach: clear those admins' cached access too.
+    const leads = await db.select({ adminId: teams.adminId }).from(teamMembers).innerJoin(teams, eq(teams.id, teamMembers.teamId)).where(eq(teamMembers.userId, targetId));
+    for (const l of leads) forgetUser(l.adminId);
+  }
   await writeAudit(input.status === 'approved' ? 'user.approve' : input.role ? 'user.role' : 'user.update', targetId, actor.id);
   return toPublicUser(updated, (await teamsOfUsers([targetId])).get(targetId) ?? []);
 }
@@ -124,6 +133,7 @@ export async function setDriveAccess(actor: UserRow, userId: string, list: z.inf
     const rows = list.filter((a) => a.canSee).map((a) => ({ userId, driveAccountId: a.driveAccountId, canEdit: a.canEdit }));
     if (rows.length > 0) await tx.insert(userDriveAccess).values(rows);
   });
+  forgetUser(userId);
   await writeAudit('user.drive_access', userId, actor.id);
   return getDriveAccess(actor, userId);
 }
@@ -184,6 +194,7 @@ export async function setFolderAccess(actor: UserRow, userId: string, list: z.in
       await tx.insert(userFolderAccess).values(list.map((g) => ({ userId, folderId: g.folderId, canEdit: g.canEdit, grantedBy: actor.id })));
     }
   });
+  forgetUser(userId);
   await writeAudit('user.folder_access', `${userId}:${list.map((g) => `${g.folderId}${g.canEdit ? '+edit' : ''}`).join(',')}`, actor.id);
   return getFolderAccess(actor, userId);
 }

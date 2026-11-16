@@ -42,6 +42,12 @@ export function restoreQueryCache(qc: QueryClient, now = Date.now()): string | n
       clearPersistedQueryCache()
       return null
     }
+    // The server already put the signed-in user in the cache: a copy saved by someone else is dropped before it is shown.
+    const current = userIdOf(qc)
+    if (current && current !== saved.userId) {
+      clearPersistedQueryCache()
+      return null
+    }
     hydrate(qc, saved.state)
     return saved.userId
   } catch {
@@ -61,6 +67,8 @@ export function persistQueryCache(qc: QueryClient, restoredUserId: string | null
       shouldDehydrateQuery: (q) => q.state.status === "success" && PERSISTED_ROOTS.has(String(q.queryKey[0])),
     })
     const raw = JSON.stringify({ savedAt: Date.now(), userId, state } satisfies Saved)
+    // A folder still being created (temporary id) is never saved; the next save after it settles will be.
+    if (raw.includes('"temp-')) return
     try {
       if (raw.length <= MAX_CHARS) storage()?.setItem(PERSIST_KEY, raw)
       else clearPersistedQueryCache()

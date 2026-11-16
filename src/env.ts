@@ -13,12 +13,13 @@ const envSchema = z.object({
   // Kept a string so SKIP_ENV_VALIDATION builds see the same type; parsed by isOwnerEmail() in src/server/owner.ts.
   OWNER_EMAILS: z
     .string()
-    .default(() => process.env.OWNER_EMAIL ?? '')
     .refine((v) => {
       const list = v.split(",").map((e) => e.trim()).filter(Boolean);
       return list.length > 0 && list.every((e) => z.string().email().safeParse(e).success);
     }, "OWNER_EMAILS must be a comma-separated list of emails"),
   NEXT_PUBLIC_APP_URL: z.string().url(),
+  // Optional public contact shown on /privacy and /terms (Google OAuth review asks for one).
+  CONTACT_EMAIL: z.union([z.literal(""), z.string().email()]).optional(), // "" = not set (copied .env.example)
   API_KEY_PEPPER: z.string().min(32),
   DOWNLOAD_SIGNING_KEY: z.string().min(32),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),

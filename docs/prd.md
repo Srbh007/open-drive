@@ -14,7 +14,7 @@ Open Drive is a private web portal for the Electro Global team. It joins any num
 
 | Role | Who | Notes |
 |---|---|---|
-| owner | The `OWNER_EMAILS` accounts (sharmasaurabh2604@gmail.com, saurabh.electroglobal@gmail.com) | Auto-approved on first sign-in; cannot be demoted; everything, incl. platform settings, API keys, webhooks |
+| owner | The `OWNER_EMAILS` accounts (sharmasaurabh2604@gmail.com) | Auto-approved on first sign-in; cannot be demoted; everything, incl. platform settings, API keys, webhooks |
 | admin | Team leads, made by the owner | Leads teams; sees and edits the Drives of its team members and manages those members; cannot change roles |
 | user | Every other approved person | Connects own Drives; sees and edits own Drives and granted Drives or folders |
 | guest | No login | Opens `/s/` share links and `/i/` image links only |
