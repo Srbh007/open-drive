@@ -111,7 +111,8 @@ export function TeamsPanel() {
   const admins = (users.data ?? []).filter((u) => u.role === "admin" && u.status === "approved")
 
   return (
-    <section className="mb-6 flex flex-col gap-3" aria-labelledby="teams-title">
+    // min-h-44 matches the /team page placeholder, so the table below does not move while teams load (CLS).
+    <section className="mb-6 flex min-h-44 flex-col gap-3" aria-labelledby="teams-title">
       <h2 id="teams-title" className="text-lg font-semibold">{MSG.teamsTitle}</h2>
       {isOwner && <CreateTeamForm admins={admins} />}
       {teams.isError ? (

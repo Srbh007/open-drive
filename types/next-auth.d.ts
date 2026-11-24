@@ -8,6 +8,10 @@ declare module "next-auth" {
       status: "pending" | "approved" | "suspended"
       /** users.session_version when this session was issued */
       sv: number
+      /** How this session signed in; missing on sessions issued before this field existed. */
+      via?: "google" | "password" | "demo"
+      /** When this session signed in (ms); a Google sign-in counts as proof only for a short while. */
+      viaAt?: number
     } & DefaultSession["user"]
   }
 
@@ -25,5 +29,9 @@ declare module "next-auth/jwt" {
     statusCheckedAt?: number
     /** users.session_version at sign-in; a newer value in the database ends this session. */
     sv?: number
+    /** How this session signed in, set once in the jwt callback at sign-in (src/server/auth.ts). */
+    via?: "google" | "password" | "demo"
+    /** When the sign-in that set `via` happened (ms). */
+    viaAt?: number
   }
 }

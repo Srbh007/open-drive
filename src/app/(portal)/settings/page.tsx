@@ -96,7 +96,7 @@ export default function SettingsPage() {
         <h2 className="text-lg font-semibold mb-3">Links</h2>
         <div className="flex flex-col gap-4 max-w-sm">
           <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">&quot;Copy link&quot; gives</label>
+            <label htmlFor="settings-link-default" className="text-sm font-medium">{MSG.copyLinkDefaultLabel}</label>
             <Select 
               value={linkDefault} 
               onValueChange={(val: string | null) => {
@@ -107,7 +107,7 @@ export default function SettingsPage() {
                  saveSettings({ copy_link_default: next })
               }}
             >
-              <SelectTrigger>
+              <SelectTrigger id="settings-link-default" aria-label={MSG.copyLinkDefaultLabel}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -118,7 +118,7 @@ export default function SettingsPage() {
           </div>
           
           <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">Edit-link expiry</label>
+            <label htmlFor="settings-link-expiry" className="text-sm font-medium">{MSG.editLinkExpiryLabel}</label>
             <Select 
               value={linkExpiry} 
               onValueChange={(val: string | null) => {
@@ -129,7 +129,7 @@ export default function SettingsPage() {
                  saveSettings({ copy_link_expiry_days: days })
               }}
             >
-              <SelectTrigger>
+              <SelectTrigger id="settings-link-expiry" aria-label={MSG.editLinkExpiryLabel}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

@@ -36,7 +36,7 @@ export type AppSettings = { copy_link_default: "edit" | "view"; copy_link_expiry
 
 export type ShareLinkRow = { slug: string; kind: LinkKind; fileId: string; fileName: string; url: string; hasPassword: boolean; views: number; expiresAt: string | null; createdAt: string; driveColor: string; };
 
-export type CurrentUser = { id: string; email: string; name: string | null; image: string | null; role: "user" | "admin" | "owner"; status: "pending" | "approved" | "suspended"; teams: { id: string; name: string }[]; hasPassword?: boolean; };
+export type CurrentUser = { id: string; email: string; name: string | null; image: string | null; role: "user" | "admin" | "owner"; status: "pending" | "approved" | "suspended"; teams: { id: string; name: string }[]; hasPassword?: boolean; signedInWithGoogle?: boolean /* signed in with Google in the last 15 min: no current password needed (D4) */; };
 
 /** Team DTO (spec v3 §4): the admin leads it; members are people the admin may manage. */
 export type Team = { id: string; name: string; createdAt: string; admin: { id: string; name: string | null; email: string }; members: { id: string; name: string | null; email: string; status: "pending" | "approved" | "suspended" }[]; };

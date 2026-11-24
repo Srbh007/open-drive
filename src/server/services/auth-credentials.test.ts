@@ -11,7 +11,8 @@ vi.mock('@/server/db', () => ({ db: lazyDb(() => db) }))
 vi.mock('@/server/ratelimit', () => ({ createLimiter: () => ({ limit: async () => ({ success: allow }) }) }))
 vi.stubEnv('OWNER_EMAILS', 'boss@example.com,second@example.com')
 
-const { passwordSignIn, changePassword } = await import('./auth-credentials')
+const { passwordSignIn, changePassword, recentGoogleSignIn, GOOGLE_REAUTH_MS } = await import('./auth-credentials')
+const { currentUser } = await import('./users')
 const { hashPassword } = await import('@/server/password')
 const { clearUserCache } = await import('@/server/user-cache')
 
@@ -95,6 +96,26 @@ describe('changePassword', () => {
     expect(await passwordSignIn({ email: 'g2@example.com', password: 'firstpass123', mode: 'signin' }, IP)).toMatchObject({ id: g.id })
   })
 
+  it('via google replaces an existing password without the current one; via password still needs it', async () => {
+    const [u] = await db.insert(users).values({ googleSub: 'g-4', email: 'g4@example.com', name: 'G4', status: 'approved' }).returning()
+    await db.insert(userCredentials).values({ userId: u.id, passwordHash: await hashPassword('oldpass1234') })
+    await expect(changePassword(u, { newPassword: 'newpass1234' }, { via: 'password', viaAt: Date.now() })).rejects.toMatchObject({ status: 403 })
+    await expect(changePassword(u, { newPassword: 'newpass1234' }, { via: 'google', viaAt: Date.now() })).resolves.toEqual({ hasPassword: true, signedOut: true })
+    const [after] = await db.select().from(users).where(eq(users.id, u.id))
+    expect(after.sessionVersion).toBe(u.sessionVersion + 1)
+    expect(await passwordSignIn({ email: 'g4@example.com', password: 'newpass1234', mode: 'signin' }, IP)).toMatchObject({ id: u.id })
+  })
+
+  it('a Google sign-in older than 15 minutes (or without a time) still needs the current password', async () => {
+    const [u] = await db.insert(users).values({ googleSub: 'g-5', email: 'g5@example.com', name: 'G5', status: 'approved' }).returning()
+    await db.insert(userCredentials).values({ userId: u.id, passwordHash: await hashPassword('oldpass1234') })
+    const stale = { via: 'google' as const, viaAt: Date.now() - GOOGLE_REAUTH_MS - 60_000 }
+    await expect(changePassword(u, { newPassword: 'newpass1234' }, stale)).rejects.toMatchObject({ status: 403, message: expect.stringContaining('sign in with Google again') })
+    await expect(changePassword(u, { newPassword: 'newpass1234' }, { via: 'google' })).rejects.toMatchObject({ status: 403 })
+    await expect(changePassword(u, { currentPassword: 'wrong-wrong1', newPassword: 'newpass1234' }, stale)).rejects.toMatchObject({ status: 403, message: 'Current password is wrong' })
+    await expect(changePassword(u, { currentPassword: 'oldpass1234', newPassword: 'newpass1234' }, stale)).resolves.toEqual({ hasPassword: true, signedOut: true })
+  })
+
   it('changing needs the correct current password (403 otherwise)', async () => {
     const [u] = await db.insert(users).values({ googleSub: 'g-3', email: 'g3@example.com', name: 'G3', status: 'approved' }).returning()
     await db.insert(userCredentials).values({ userId: u.id, passwordHash: await hashPassword('oldpass1234') })
@@ -105,5 +126,26 @@ describe('changePassword', () => {
     expect(after.sessionVersion).toBe(u.sessionVersion + 1)
     expect(await passwordSignIn({ email: 'g3@example.com', password: 'oldpass1234', mode: 'signin' }, IP)).toBeNull()
     expect(await passwordSignIn({ email: 'g3@example.com', password: 'newpass1234', mode: 'signin' }, IP)).toMatchObject({ id: u.id })
+  })
+})
+
+describe('recentGoogleSignIn and currentUser', () => {
+  const now = 1_000_000_000
+  it('counts a Google sign-in up to exactly 15 minutes old, nothing else', () => {
+    expect(recentGoogleSignIn({ via: 'google', viaAt: now }, now)).toBe(true)
+    expect(recentGoogleSignIn({ via: 'google', viaAt: now - GOOGLE_REAUTH_MS }, now)).toBe(true)
+    expect(recentGoogleSignIn({ via: 'google', viaAt: now - GOOGLE_REAUTH_MS - 1 }, now)).toBe(false)
+    expect(recentGoogleSignIn({ via: 'google' }, now)).toBe(false)
+    expect(recentGoogleSignIn({ via: 'password', viaAt: now }, now)).toBe(false)
+    expect(recentGoogleSignIn({ via: 'demo', viaAt: now }, now)).toBe(false)
+    expect(recentGoogleSignIn(undefined, now)).toBe(false)
+  })
+
+  it('currentUser reports signedInWithGoogle only for a recent Google sign-in', async () => {
+    const [u] = await db.insert(users).values({ googleSub: 'g-6', email: 'g6@example.com', name: 'G6', status: 'approved' }).returning()
+    expect((await currentUser(u, { via: 'google', viaAt: Date.now() })).signedInWithGoogle).toBe(true)
+    expect((await currentUser(u, { via: 'google', viaAt: Date.now() - GOOGLE_REAUTH_MS - 60_000 })).signedInWithGoogle).toBe(false)
+    expect((await currentUser(u, { via: 'password', viaAt: Date.now() })).signedInWithGoogle).toBe(false)
+    expect((await currentUser(u)).signedInWithGoogle).toBe(false)
   })
 })

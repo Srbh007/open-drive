@@ -11,6 +11,7 @@ import { eq } from "drizzle-orm"
 import { ownerEmails } from "@/server/owner"
 import { passwordSignIn } from "@/server/services/auth-credentials"
 import { upsertGoogleUser } from "@/server/services/google-users"
+import { loadUserRow } from "@/server/user-cache"
 
 /**
  * Local demo sign-in (no Google) for `pnpm demo`: needs DEMO_LOGIN=1, a localhost app URL and not Vercel.
@@ -82,21 +83,27 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       user.id = dbUser.id
       return true
     },
-    async jwt({ token, user }) {
+    async jwt({ token, user, account }) {
       if (user?.id) {
         token.id = user.id
         token.statusCheckedAt = 0
         token.sv = -1 // filled from the database just below
+      }
+      // Set once at sign-in and kept: a Google session may set a new password without the old one (owner decision D4).
+      if (account) {
+        token.via = account.provider === "google" ? "google" : account.provider === "password" ? "password" : "demo"
+        token.viaAt = Date.now() // only a recent Google sign-in counts as proof (GOOGLE_REAUTH_MS in auth-credentials.ts)
       }
       // Page redirects (pending/suspended) re-check the status at most once a minute instead of on every
       // request; API calls read the user row (10 s cache), so access changes apply within seconds.
       const checkedAt = typeof token.statusCheckedAt === "number" ? token.statusCheckedAt : 0
       const stale = Date.now() - checkedAt > STATUS_TTL_MS
       if (token.id && stale) {
-        const [dbUser] = await db.select({ status: users.status, sv: users.sessionVersion }).from(users).where(eq(users.id, token.id as string)).limit(1) // token.id is set only from our own user ids above
+        // Same 10 s cached row requireSessionUser reads, so an API call loads the user once, not twice.
+        const dbUser = await loadUserRow(token.id as string) // token.id is set only from our own user ids above
         if (!dbUser) return null
-        if (token.sv === -1) token.sv = dbUser.sv
-        if (token.sv !== dbUser.sv) return null // password changed or Google linked since this token was issued: sign out
+        if (token.sv === -1) token.sv = dbUser.sessionVersion
+        if (token.sv !== dbUser.sessionVersion) return null // password changed or Google linked since this token was issued: sign out
         token.status = dbUser.status
         token.statusCheckedAt = Date.now()
       }
@@ -107,6 +114,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         session.user.id = token.id as string // set by the jwt callback from our users table
         session.user.status = token.status as "pending" | "approved" | "suspended" // copied from users.status
         session.user.sv = typeof token.sv === "number" ? token.sv : -1
+        if (token.via === "google" || token.via === "password" || token.via === "demo") session.user.via = token.via // set in jwt above
+        if (typeof token.viaAt === "number") session.user.viaAt = token.viaAt
       }
       return session
     },

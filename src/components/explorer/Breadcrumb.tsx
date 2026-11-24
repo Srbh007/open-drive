@@ -38,7 +38,8 @@ function CrumbChevron({ crumb }: { crumb: PlaceCrumb }) {
   const [open, setOpen] = React.useState(false)
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger className="od-focus flex h-7 w-5 shrink-0 items-center justify-center rounded-sm hover:bg-accent" aria-label={`Folders in ${crumb.label}`}>
+      {/* 24x28 box (Lighthouse target-size); on touch an invisible 44x44 hit area around it, so the look stays compact. */}
+      <DropdownMenuTrigger className="od-focus relative flex h-7 w-6 shrink-0 items-center justify-center rounded-sm hover:bg-accent pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']" aria-label={`Folders in ${crumb.label}`}>
         <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-90")} aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent className="max-h-80 w-64 shadow-menu">{open && <CrumbMenuItems crumb={crumb} />}</DropdownMenuContent>

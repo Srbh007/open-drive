@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     pool: 'forks',
+    // The full suite ran out of memory starting PGlite in every worker at once; cap the parallel workers.
+    maxWorkers: 4,
     // PGlite boots a real Postgres and runs every migration per test; give it room when files run in parallel.
     testTimeout: 60_000,
     hookTimeout: 120_000,
