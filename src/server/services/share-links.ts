@@ -7,11 +7,12 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { env } from '@/env'
 import { db } from '@/server/db'
-import { driveAccounts, files, links } from '@/server/db/schema'
+import { auditLog, driveAccounts, files, links, users } from '@/server/db/schema'
 import { AppError } from '@/server/api/errors'
 import type { Actor, UserRow } from '@/server/api/actor'
-import { loadFileForActor, type FileRow } from '@/server/access'
+import { loadFileForActor, rightOnRow, userScope, type FileRow, type UserScope } from '@/server/access'
 import { writeAudit } from '@/server/audit'
+import { loadUserRow } from '@/server/user-cache'
 import { getSettings } from '@/server/services/settings'
 
 export type LinkKind = 'edit' | 'view' | 'image' | 'raw'
@@ -82,9 +83,15 @@ function expiryFor(kind: LinkKind, requestedDays: number | undefined, editDefaul
   return days ? new Date(Date.now() + days * DAY_MS) : null
 }
 
+const REVOKE_NOTE = 'creator lost access'
+
+function isActive(link: LinkRow, now = new Date()): boolean {
+  return !(link.expiresAt && link.expiresAt < now)
+}
+
 /**
- * One active link per (file, kind): a second click returns the same URL and never changes
- * its password or expiry; options apply only when a new link is created.
+ * One active link per (file, kind): a plain second click returns the same URL. Asking for a password or
+ * expiry the existing link does not have is refused (409) instead of quietly handing back the old link.
  */
 export async function createShareLink(user: UserRow, input: z.infer<typeof CreateLinkSchema>) {
   // Making a file public is an edit-level action for every link kind (viewers can only open links);
@@ -92,14 +99,28 @@ export async function createShareLink(user: UserRow, input: z.infer<typeof Creat
   const file = await loadFileForActor({ kind: 'user', user }, input.fileId, 'write')
   const config = await getSettings()
   const kind: LinkKind = input.kind ?? config.copy_link_default
-  return issueLink(file, kind, { createdBy: user.id, auditBy: user.id, expiresAt: expiryFor(kind, input.expiresInDays, config.copy_link_expiry_days), password: input.password })
+  // /r and /i serve bytes directly and never ask for a password, so a password there would be a false promise.
+  if (input.password && (kind === 'raw' || kind === 'image')) throw new AppError('UNPROCESSABLE', 'Raw and image links cannot have a password')
+  return issueLink(file, kind, {
+    createdBy: user.id,
+    auditBy: user.id,
+    expiresAt: expiryFor(kind, input.expiresInDays, config.copy_link_expiry_days),
+    expiryRequested: input.expiresInDays !== undefined,
+    password: input.password,
+  })
+}
+
+// A requested expiry "matches" an existing link when both end within a day of each other (repeat clicks drift).
+function sameExpiry(existing: Date | null, wanted: Date | null): boolean {
+  if (!existing || !wanted) return existing === wanted
+  return Math.abs(existing.getTime() - wanted.getTime()) < DAY_MS
 }
 
 /** Reuses the file's active link of this kind, or creates one (shared by the portal and the API). */
 async function issueLink(
   file: FileRow,
   kind: LinkKind,
-  opts: { createdBy: string | null; auditBy?: string; auditNote?: string; expiresAt: Date | null; password?: string },
+  opts: { createdBy: string | null; auditBy?: string; auditNote?: string; expiresAt: Date | null; expiryRequested?: boolean; password?: string },
 ) {
   assertKindFits(kind, file)
 
@@ -108,7 +129,21 @@ async function issueLink(
     .from(links)
     .where(and(eq(links.fileId, file.id), eq(links.kind, kind), isNull(links.revokedAt)))
     .limit(1)
-  if (existing && !(existing.expiresAt && existing.expiresAt < new Date())) {
+  // A link whose creator lost access no longer serves (getLinkTarget says 410); handing it back would give the
+  // caller a dead URL, so it is turned off and a fresh one made for the caller.
+  const dead = Boolean(existing?.createdBy && isActive(existing) && !(await creatorAllows(await loadUserRow(existing.createdBy), kind, file)))
+  if (existing && dead) {
+    await db.update(links).set({ revokedAt: new Date() }).where(eq(links.id, existing.id))
+    await writeAudit('link.revoke', `${file.id} ${REVOKE_NOTE}`, opts.auditBy, existing.slug)
+  }
+  if (existing && !dead && isActive(existing)) {
+    // Protection was asked for that the live link lacks (or a different password): handing back the old link
+    // would look like success, so the caller must turn it off first.
+    const passwordMismatch = opts.password !== undefined && !(existing.passwordHash && (await verifyPassword(opts.password, existing.passwordHash)))
+    const expiryMismatch = opts.expiryRequested === true && !sameExpiry(existing.expiresAt, opts.expiresAt)
+    if (passwordMismatch || expiryMismatch) {
+      throw new AppError('CONFLICT', 'This file already has a link of this type; turn it off first to make a new one with a password or expiry')
+    }
     return { slug: existing.slug, kind, url: linkUrl(kind, existing.slug, file), created: false, name: file.title ?? file.name }
   }
 
@@ -153,25 +188,80 @@ const SKIP_REASON: Record<string, string> = {
   CONFLICT: 'Drive needs reconnecting',
 }
 
+type BulkFile = { file: FileRow; driveStatus: string }
+
+/** Same checks, in the same order, as createShareLink (exists, edit right, Drive connected, kind fits), in memory. */
+async function bulkSkipCode(scope: UserScope, row: BulkFile | undefined, kind: LinkKind): Promise<string | null> {
+  if (!row || row.file.trashed) return 'NOT_FOUND'
+  if ((await rightOnRow(scope, row.file)) !== 'write') return 'FORBIDDEN'
+  if (row.driveStatus !== 'active') return 'CONFLICT'
+  try {
+    assertKindFits(kind, row.file)
+  } catch {
+    return 'UNPROCESSABLE'
+  }
+  return null
+}
+
 /**
  * One link per selected file in a single request (prd F25). Each file is checked on its own, so a mixed
- * selection returns every link it can and explains each skip instead of failing the whole batch.
+ * selection returns every link it can and explains each skip instead of failing the whole batch. Files and
+ * existing links load in one query each and new links go in one insert (not ~5 queries per file).
  */
 export async function createShareLinksBulk(user: UserRow, input: z.infer<typeof BulkLinkSchema>) {
-  const links: { fileId: string; name: string; url: string }[] = []
+  const ids = [...new Set(input.fileIds)]
+  const config = await getSettings()
+  const kind: LinkKind = input.kind ?? config.copy_link_default
+  const [fileRows, linkRows, scope] = await Promise.all([
+    db
+      .select({ file: files, driveStatus: driveAccounts.status })
+      .from(files)
+      .innerJoin(driveAccounts, eq(files.driveAccountId, driveAccounts.id))
+      .where(inArray(files.id, ids)),
+    db.select().from(links).where(and(inArray(links.fileId, ids), eq(links.kind, kind), isNull(links.revokedAt))),
+    userScope(user),
+  ])
+  const byId = new Map(fileRows.map((r) => [r.file.id, r]))
+  const now = new Date()
+  const existingByFile = new Map(linkRows.filter((l) => isActive(l, now)).map((l) => [l.fileId, l]))
+  const expiresAt = expiryFor(kind, undefined, config.copy_link_expiry_days)
+  // Creators of the links that could be reused, loaded in one query.
+  const creatorIds = [...new Set([...existingByFile.values()].flatMap((l) => (l.createdBy ? [l.createdBy] : [])))]
+  const creatorRows = creatorIds.length > 0 ? await db.select().from(users).where(inArray(users.id, creatorIds)) : []
+  const creators = new Map(creatorRows.map((u) => [u.id, u]))
+
+  const dead: LinkRow[] = []
+  const made: { fileId: string; name: string; url: string }[] = []
   const skipped: { fileId: string; name: string | null; reason: string }[] = []
-  for (const fileId of [...new Set(input.fileIds)]) {
-    try {
-      const link = await createShareLink(user, { fileId, kind: input.kind })
-      links.push({ fileId, name: link.name, url: link.url })
-    } catch (err) {
-      if (!(err instanceof AppError)) throw err
-      const [row] = await db.select({ name: files.name }).from(files).where(eq(files.id, fileId)).limit(1)
-      skipped.push({ fileId, name: err.code === 'FORBIDDEN' ? null : (row?.name ?? null), reason: SKIP_REASON[err.code] ?? err.message })
+  const fresh: (typeof links.$inferInsert)[] = []
+  for (const fileId of ids) {
+    const row = byId.get(fileId)
+    const code = await bulkSkipCode(scope, row, kind)
+    if (code || !row) {
+      // FORBIDDEN hides the name so the response never reveals a file the caller cannot see.
+      skipped.push({ fileId, name: code === 'FORBIDDEN' ? null : (row?.file.name ?? null), reason: SKIP_REASON[code ?? 'NOT_FOUND'] ?? 'not found' })
+      continue
     }
+    let existing = existingByFile.get(fileId)
+    // Same rule as issueLink: a link whose creator lost access is turned off and replaced, never handed back.
+    if (existing?.createdBy && !(await creatorAllows(creators.get(existing.createdBy), kind, row.file))) {
+      dead.push(existing)
+      existing = undefined
+    }
+    const slug = existing?.slug ?? nanoid(21)
+    if (!existing) fresh.push({ slug, kind, fileId, createdBy: user.id, expiresAt })
+    made.push({ fileId, name: row.file.title ?? row.file.name, url: linkUrl(kind, slug, row.file) })
   }
-  if (links.length > 0) await writeAudit('link.bulk_create', `${links.length} links`, user.id)
-  return { links, skipped }
+  if (dead.length > 0) await db.update(links).set({ revokedAt: new Date() }).where(inArray(links.id, dead.map((l) => l.id)))
+  if (fresh.length > 0) await db.insert(links).values(fresh)
+  // One multi-row insert: the same per-link rows issueLink writes, plus the batch summary.
+  const audit: (typeof auditLog.$inferInsert)[] = [
+    ...dead.map((l) => ({ action: 'link.revoke', target: `${l.fileId} ${REVOKE_NOTE}`, userId: user.id, linkSlug: l.slug })),
+    ...fresh.map((l) => ({ action: 'link.create', target: l.fileId, userId: user.id, linkSlug: l.slug })),
+  ]
+  if (made.length > 0) audit.push({ action: 'link.bulk_create', target: `${made.length} links (${fresh.length} new)`, userId: user.id })
+  if (audit.length > 0) await db.insert(auditLog).values(audit)
+  return { links: made, skipped }
 }
 
 export async function listShareLinks(user: UserRow) {
@@ -198,25 +288,38 @@ export async function listShareLinks(user: UserRow) {
   }))
 }
 
-/** Only the link's creator, an admin or the owner may change or revoke a link. */
-async function manageableLink(user: UserRow, slug: string): Promise<LinkRow> {
+/**
+ * The owner may change or revoke any link. Anyone else must have created it AND still have edit rights on the
+ * file: someone moved to read-only or out of the team must not keep steering a public link. Turning a link off
+ * is always safe, so the creator may still revoke it when the file is trashed or its Drive is disconnected.
+ */
+async function manageableLink(user: UserRow, slug: string, action: 'update' | 'revoke'): Promise<LinkRow> {
   if (!SLUG_PATTERN.test(slug)) throw new AppError('NOT_FOUND', 'Link not found')
   const [link] = await db.select().from(links).where(eq(links.slug, slug)).limit(1)
   if (!link || link.revokedAt) throw new AppError('NOT_FOUND', 'Link not found')
-  const isManager = user.role === 'owner'
-  if (!isManager && link.createdBy !== user.id) throw new AppError('FORBIDDEN', 'You can only change your own links')
+  if (user.role === 'owner') return link
+  if (link.createdBy !== user.id) throw new AppError('FORBIDDEN', 'You can only change your own links')
+  try {
+    await loadFileForActor({ kind: 'user', user }, link.fileId, 'write')
+  } catch (err) {
+    // loadFileForActor: NOT_FOUND = file trashed (links cascade on delete), CONFLICT = Drive disconnected.
+    const fileUnavailable = err instanceof AppError && (err.code === 'NOT_FOUND' || err.code === 'CONFLICT')
+    if (!(action === 'revoke' && fileUnavailable)) throw err
+  }
   return link
 }
 
+// Expiry changes are audited like create and revoke: extending a public link is as sensitive as making one.
 export async function updateShareLink(user: UserRow, slug: string, input: z.infer<typeof UpdateLinkSchema>) {
-  const link = await manageableLink(user, slug)
+  const link = await manageableLink(user, slug, 'update')
   const expiresAt = input.expiresInDays === null ? null : new Date(Date.now() + input.expiresInDays * DAY_MS)
   await db.update(links).set({ expiresAt }).where(eq(links.id, link.id))
+  await writeAudit('link.update', link.fileId, user.id, slug)
   return { slug, expiresAt }
 }
 
 export async function revokeShareLink(user: UserRow, slug: string) {
-  const link = await manageableLink(user, slug)
+  const link = await manageableLink(user, slug, 'revoke')
   await db.update(links).set({ revokedAt: new Date() }).where(eq(links.id, link.id))
   await writeAudit('link.revoke', link.fileId, user.id, slug)
   return { slug }
@@ -237,7 +340,33 @@ export async function getLinkInfo(slug: string): Promise<LinkRow> {
   return link
 }
 
-/** A usable public link: not revoked/expired, file not trashed, Drive still connected. */
+/**
+ * Whether a link's creator could still share this file: owner, or approved and able to read it (edit for upload
+ * links). `creator` undefined means the account is gone. The scope comes from the 10 s user cache.
+ */
+async function creatorAllows(creator: UserRow | undefined, kind: LinkKind, file: FileRow): Promise<boolean> {
+  if (!creator) return false
+  if (creator.role === 'owner') return true
+  if (creator.status !== 'approved') return false
+  const scope = await userScope(creator)
+  // A whole-Drive grant or managed Drive already decides it, so skip rightOnRow's ancestor walk on this hot path
+  // (rightOnRow itself only short-circuits on write; a read grant would still walk folders for an upgrade).
+  const driveRight = scope.drives.get(file.driveAccountId)
+  if (driveRight === true || (driveRight === false && kind !== 'edit')) return true
+  const right = await rightOnRow(scope, file)
+  return kind === 'edit' ? right === 'write' : right !== null
+}
+
+/**
+ * A link made by a team member lives only as long as that person could still share it. Owner-made and API-key
+ * links (createdBy null) pass; key links run no query. The creator's row comes from the 10 s user cache.
+ */
+async function assertCreatorStillAllowed(link: LinkRow, file: FileRow): Promise<void> {
+  if (!link.createdBy) return
+  if (!(await creatorAllows(await loadUserRow(link.createdBy), link.kind, file))) throw new AppError('GONE', 'This link is no longer available')
+}
+
+/** A usable public link: not revoked/expired, file not trashed, Drive still connected, creator still allowed. */
 export async function getLinkTarget(slug: string) {
   const link = await getLinkInfo(slug)
   const [row] = await db
@@ -248,6 +377,7 @@ export async function getLinkTarget(slug: string) {
     .limit(1)
   if (!row || row.file.trashed) throw new AppError('NOT_FOUND', 'Link not found')
   if (row.driveStatus !== 'active') throw new AppError('GONE', 'This file is temporarily unavailable')
+  await assertCreatorStillAllowed(link, row.file)
   return { link, file: row.file }
 }
 
