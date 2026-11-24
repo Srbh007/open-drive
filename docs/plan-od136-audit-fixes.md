@@ -92,3 +92,19 @@ Finding (Lighthouse mobile, LCP phases): server answers in ~30 ms, nothing rende
 | `src/app/(portal)/team/page.tsx`, `settings/page.tsx` | Static headings/descriptions rendered by the server; heavy interactive parts still split | **changes existing** |
 | tests (Sonnet) + Lighthouse | HTML of /drive contains Drive labels; no hydration errors in the browser console; LCP < 2.5 s, CLS < 0.1 | — |
 | `pnpm.overrides` in `package.json` | `postcss` ≥ 8.5.18 (build-time advisories) | **changes existing** |
+
+## Release check · 25 Nov 2026 (before merging into main)
+
+| Check | Result |
+|---|---|
+| New commits on `main` since base `e3d6148` | 0 — merge is a fast-forward, no conflicts (`git merge-tree`) |
+| Other branches with work not in `main` | 0 (perf-legal-pages, profile-api-links, v3-access-roles-teams) |
+| Clean checkout of the pushed branch, `pnpm install --frozen-lockfile` | typecheck, lint, rules, **361/361 tests**, build all green |
+| Database migrations in this release | none — nothing to run on Supabase |
+| New required env vars / `vercel.json` changes | none (`CONTACT_EMAIL` stays optional) |
+| `maxDuration = 300` | already used by 6 live routes on `main` — allowed on this project |
+| next-auth beta.25 → beta.32 session cookies | old cookies decode with the new version (tested both cookie names) — **no forced sign-out** |
+| Known effect | sessions from before the deploy have no `via`, so a password change asks for the old password until the person signs in again |
+
+**Merge:** fast-forward `main` to `feat/od136-audit-fixes` (PR → "Rebase and merge" or "Create a merge commit"); Vercel deploys `main`.
+**After deploy (live checks):** `/login` and `/privacy` 200; `curl -sI https://open-drive.electroglobal.in/login` shows CSP, HSTS, `x-vercel-id: bom1`; sign in with Google as owner → Team → Reset password on a test member; open a share link created by a removed member → 410; `/drive` paints in under ~2.5 s on a phone; Vercel logs show no errors for 5 minutes.
