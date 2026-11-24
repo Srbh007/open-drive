@@ -1,4 +1,4 @@
-// Purpose: scheduled jobs — Drive sync across all Drives and the daily retention purge (architecture.md §4 retention).
+// Purpose: scheduled jobs — Drive sync across all Drives, the daily retention purge and its webhook retry pass (architecture.md §4 retention).
 import 'server-only'
 import { and, asc, eq, inArray, lt, ne } from 'drizzle-orm'
 import { db } from '@/server/db'
@@ -6,9 +6,13 @@ import { apiRequestLog, driveAccounts, fileEvents, uploadSessions, webhookDelive
 import { performIncrementalSync } from '@/server/sync'
 import { log } from '@/server/log'
 import { purgeExpiredStore } from '@/server/ttl-cache'
+import { deliverDue } from '@/server/services/webhooks'
 
 const DAY_MS = 86_400_000
 export const RETENTION = { requestLogDays: 30, eventDays: 90, deliveryDays: 7, uploadDays: 7 }
+/** Time the daily cleanup spends retrying due webhook deliveries; one deliverDue batch may overrun it by one request timeout. */
+export const CLEANUP_WEBHOOK_BUDGET_MS = 60_000
+const CLEANUP_WEBHOOK_BATCH = 50
 
 /** Oldest-synced Drives first, within a time budget; the next run continues where this one stopped. */
 export async function syncAllDrives(budgetMs: number) {
@@ -39,6 +43,30 @@ export async function syncOneDrive(driveId: string): Promise<void> {
   }
 }
 
+/**
+ * Retries due webhook deliveries in batches within a time budget. Vercel Hobby has no 1-minute cron, so without
+ * this a failed delivery only retries when another event triggers the worker. Never throws: a delivery failure
+ * must not fail the daily purge.
+ */
+async function retryDueWebhooks(budgetMs: number) {
+  const started = Date.now()
+  const totals = { delivered: 0, retried: 0, failed: 0, error: false }
+  try {
+    while (Date.now() - started < budgetMs) {
+      const batch = await deliverDue(CLEANUP_WEBHOOK_BATCH)
+      totals.delivered += batch.delivered
+      totals.retried += batch.retried
+      totals.failed += batch.failed
+      if (batch.delivered + batch.retried + batch.failed === 0) break
+    }
+  } catch (err) {
+    totals.error = true
+    log.error('Webhook retry during daily cleanup failed', { err: err instanceof Error ? err.message : String(err) })
+  }
+  return totals
+}
+
+/** Daily retention purge, then a webhook retry pass; the purge runs first so delivery trouble cannot block it. */
 export async function purgeExpired() {
   const now = Date.now()
   const logs = await db.delete(apiRequestLog).where(lt(apiRequestLog.at, new Date(now - RETENTION.requestLogDays * DAY_MS))).returning({ id: apiRequestLog.id })
@@ -53,6 +81,7 @@ export async function purgeExpired() {
     .where(and(inArray(uploadSessions.state, ['complete', 'failed', 'expired']), lt(uploadSessions.createdAt, new Date(now - RETENTION.uploadDays * DAY_MS))))
     .returning({ id: uploadSessions.id })
   const { cacheEntries, rateLimits } = await purgeExpiredStore()
+  const webhooks = await retryDueWebhooks(CLEANUP_WEBHOOK_BUDGET_MS)
   return {
     requestLogs: logs.length,
     events: events.length,
@@ -60,6 +89,7 @@ export async function purgeExpired() {
     uploads: uploads.length,
     cacheEntries,
     rateLimits,
+    webhooks,
     at: new Date(now).toISOString(),
   }
 }

@@ -38,6 +38,7 @@ export const API = {
   adminUser: (id: string) => `${V1}/admin/users/${id}`,
   adminUserDriveAccess: (id: string) => `${V1}/admin/users/${id}/drive-access`,
   adminUserFolderAccess: (id: string) => `${V1}/admin/users/${id}/folder-access`,
+  adminUserPassword: (id: string) => `${V1}/admin/users/${id}/password`,
   teams: `${V1}/teams`,
   team: (id: string) => `${V1}/teams/${id}`,
   teamMembers: (id: string) => `${V1}/teams/${id}/members`,

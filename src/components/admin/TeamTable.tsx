@@ -1,4 +1,5 @@
 "use client"
+// Purpose: /team — approve, suspend, set roles, reset forgotten passwords (D4) and open Drive/folder access per member.
 
 import { useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -9,14 +10,33 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { toast } from "sonner"
 import { api, errorMessage } from "@/lib/api-client"
 import { API } from "@/lib/api-routes"
-import { DriveAccessMatrix } from "./DriveAccessMatrix"
+import { MSG } from "@/lib/messages"
 import dynamic from "next/dynamic"
 
-// Loaded only when the Access tab opens: keeps the folder picker out of /team's first load (performance.md).
+// Loaded only when the Access tab opens: keeps the access matrix and folder picker out of /team's first load (performance.md).
+const DriveAccessMatrix = dynamic(() => import("./DriveAccessMatrix").then((m) => m.DriveAccessMatrix), { ssr: false })
 const FolderAccessEditor = dynamic(() => import("./FolderAccessEditor").then((m) => m.FolderAccessEditor), { ssr: false })
+
+// No look-alike characters (0/O, 1/l/I), so the person can type it from a message without mistakes.
+const TEMP_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
+const TEMP_LENGTH = 16
+
+/** A strong temporary password made in the browser; it is sent once to the server and shown once to the admin. */
+function tempPassword(): string {
+  const out: string[] = []
+  const buf = new Uint8Array(64)
+  // Rejection sampling: bytes above the last full multiple of the alphabet size are skipped, so every character is equally likely.
+  const limit = 256 - (256 % TEMP_ALPHABET.length)
+  while (out.length < TEMP_LENGTH) {
+    crypto.getRandomValues(buf)
+    for (const b of buf) if (b < limit && out.length < TEMP_LENGTH) out.push(TEMP_ALPHABET[b % TEMP_ALPHABET.length])
+  }
+  return out.join("")
+}
 
 type User = {
   id: string
@@ -34,6 +54,8 @@ export function TeamTable() {
   const { data: me } = useMe()
   const isOwner = isOwnerRole(me?.role)
   const [selectedUser, setSelectedUser] = useState<string | null>(null)
+  const [resetting, setResetting] = useState<string | null>(null)
+  const [issued, setIssued] = useState<{ who: string; password: string } | null>(null)
   const usersQuery = useQuery({ queryKey: ["admin-users"], queryFn: () => api.get<User[]>(API.adminUsers), staleTime: 30_000 })
   const users = usersQuery.data ?? []
   const loading = usersQuery.isLoading
@@ -48,13 +70,42 @@ export function TeamTable() {
     }
   }
 
+  async function resetPassword(user: User) {
+    const who = user.name ?? user.email
+    if (!confirm(user.role === "admin" ? MSG.confirmResetAdminPassword(who) : MSG.confirmResetPassword(who))) return
+    const password = tempPassword()
+    setResetting(user.id)
+    try {
+      await api.put<{ reset: true }>(API.adminUserPassword(user.id), { newPassword: password })
+      setIssued({ who, password })
+      void qc.invalidateQueries({ queryKey: ["admin-users"] })
+    } catch (err) {
+      toast.error(MSG.passwordResetFailed, { description: errorMessage(err) })
+    } finally {
+      setResetting(null)
+    }
+  }
+
+  async function copyIssued() {
+    if (!issued) return
+    try {
+      await navigator.clipboard.writeText(issued.password)
+      toast.success(MSG.passwordResetCopied)
+    } catch (err) {
+      toast.error(MSG.passwordCopyFailed, { description: errorMessage(err) })
+    }
+  }
+
   const pendingUsers = users.filter(u => u.status === "pending")
   const members = users.filter(u => u.status !== "pending")
 
-  if (loading) return <div>Loading...</div>
+  // Same min height as the /team page placeholder. Only while loading: the table is the last thing on the page, so
+  // its real height moves nothing, and an empty tab must not keep a tall blank box.
+  if (loading) return <div className="min-h-80 w-full animate-pulse rounded-md bg-muted" aria-busy="true"><span className="sr-only">{MSG.loading}</span></div>
   if (usersQuery.isError) return <p role="alert" className="text-sm text-danger">{errorMessage(usersQuery.error)}</p>
 
   return (
+    <>
     <Tabs defaultValue="members" className="w-full">
       <TabsList>
         <TabsTrigger value="members">Members</TabsTrigger>
@@ -101,7 +152,7 @@ export function TeamTable() {
                         updateUser(user.id, { role: val as User["role"] })
                       }}
                     >
-                      <SelectTrigger className="w-32 h-8">
+                      <SelectTrigger className="w-32 h-8" aria-label={MSG.memberRoleLabel(user.name ?? user.email)}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -119,7 +170,14 @@ export function TeamTable() {
                     <Badge variant="secondary">Active</Badge>
                   )}
                 </TableCell>
-                <TableCell className="text-right">
+                <TableCell className="text-right space-x-2">
+                  {/* Owner: anyone but the owner. Admin: only rows in a team they lead (their list shows only those
+                      teams). The server applies the full rule either way. */}
+                  {user.role !== "owner" && user.id !== me?.id && (isOwner || user.teams.length > 0) && (
+                    <Button variant="outline" size="sm" disabled={resetting === user.id} aria-label={MSG.passwordResetLabel(user.name ?? user.email)} onClick={() => void resetPassword(user)}>
+                      {MSG.passwordReset}
+                    </Button>
+                  )}
                   {user.role !== "owner" && (
                     <Button
                       variant="outline"
@@ -216,5 +274,21 @@ export function TeamTable() {
         </div>
       </TabsContent>
     </Tabs>
+    {/* Shown once: the password is kept only in this dialog's state and dropped when it closes. */}
+    <Dialog open={issued !== null} onOpenChange={(o) => { if (!o) setIssued(null) }}>
+      {/* A stray click outside or Escape must not lose a password that is shown only once: close with the buttons. */}
+      <DialogContent className="bg-card" onInteractOutside={(e) => e.preventDefault()} onEscapeKeyDown={(e) => e.preventDefault()}>
+        <DialogHeader>
+          <DialogTitle>{issued ? MSG.passwordResetTitle(issued.who) : MSG.passwordReset}</DialogTitle>
+          <DialogDescription>{MSG.passwordResetNote}</DialogDescription>
+        </DialogHeader>
+        <code className="block select-all rounded-md border border-border bg-muted px-3 py-2 font-mono text-base break-all">{issued?.password}</code>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => setIssued(null)}>{MSG.close}</Button>
+          <Button type="button" onClick={() => void copyIssued()}>{MSG.copy}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    </>
   )
 }

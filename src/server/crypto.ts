@@ -1,3 +1,4 @@
+// Purpose: AES-256-GCM encrypt/decrypt with ENCRYPTION_KEY for secrets stored in the database (Google tokens, webhook secrets, upload session URLs).
 import 'server-only'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { env } from '@/env'

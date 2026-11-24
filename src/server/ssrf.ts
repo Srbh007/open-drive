@@ -16,13 +16,36 @@ for (const [net, prefix] of [
   ['2002::', 16], ['2001::', 32], ['100::', 64], ['fec0::', 10],
 ] as const) blocked.addSubnet(net, prefix, 'ipv6')
 
+/**
+ * The IPv4 address inside an IPv4-mapped IPv6 address in any spelling (::ffff:127.0.0.1, ::ffff:7f00:1,
+ * 0:0:0:0:0:ffff:7f00:1, upper case), else null. Mapped addresses must be judged by the IPv4 ranges: a /96 IPv6
+ * rule in Node's BlockList also matches every plain IPv4 address, so it cannot be used here.
+ */
+function mappedIpv4(address: string): string | null {
+  if (isIP(address) !== 6) return null
+  // The URL parser canonicalises IPv6 (compressed, lower case, mapped tail in hex), so one pattern covers every spelling.
+  const host = new URL(`http://[${address}]/`).hostname
+  const hex = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host)
+  if (!hex) return null
+  const high = parseInt(hex[1], 16)
+  const low = parseInt(hex[2], 16)
+  return [high >> 8, high & 255, low >> 8, low & 255].join('.')
+}
+
 /** True for loopback, private, link-local, CGNAT, metadata, multicast and documentation ranges. */
 export function isBlockedAddress(address: string): boolean {
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)
-  if (mapped) return blocked.check(mapped[1], 'ipv4')
-  const family = isIP(address)
-  if (family === 0) return true
-  return blocked.check(address, family === 4 ? 'ipv4' : 'ipv6')
+  // A zone id (fe80::1%eth0) names a local interface, not part of the address; the ranges apply to what precedes it.
+  const bare = address.split('%')[0]
+  try {
+    const mapped = mappedIpv4(bare)
+    if (mapped) return blocked.check(mapped, 'ipv4')
+    const family = isIP(bare)
+    if (family === 0) return true
+    return blocked.check(bare, family === 4 ? 'ipv4' : 'ipv6')
+  } catch {
+    // Fail closed: this runs inside the DNS lookup callback, where a throw would crash instead of refusing.
+    return true
+  }
 }
 
 /** Static checks done when a webhook is saved; the IP check repeats at connect time. */

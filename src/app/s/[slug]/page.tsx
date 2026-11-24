@@ -1,3 +1,4 @@
+// Purpose: /s/:slug — public view/edit link page (password prompt, preview, download, upload box for edit links; prd F8).
 import { notFound } from "next/navigation"
 import { headers } from "next/headers"
 import { eq, sql } from "drizzle-orm"

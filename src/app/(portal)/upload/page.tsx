@@ -13,6 +13,7 @@ import { DriveSummary } from "@/lib/types"
 import { api, errorMessage } from "@/lib/api-client"
 import { API } from "@/lib/api-routes"
 import { RAW_LINK_COPIED } from "@/lib/share-link"
+import { MSG } from "@/lib/messages"
 
 function fetchDrives(): Promise<DriveSummary[]> {
   return api.get<DriveSummary[]>(API.drives)
@@ -94,7 +95,7 @@ export default function UploadPage() {
         <div className="flex items-center gap-4">
           <span className="text-sm font-medium">Destination:</span>
           <Select value={selectedDriveId} onValueChange={(val: string | null) => { if (val) setSelectedDriveId(val) }}>
-            <SelectTrigger className="w-[200px]">
+            <SelectTrigger className="w-[200px]" aria-label={MSG.uploadDestinationLabel}>
               <SelectValue placeholder="Select a Drive" />
             </SelectTrigger>
             <SelectContent>
@@ -115,7 +116,7 @@ export default function UploadPage() {
         onDrop={handleDrop}
       >
         <UploadCloud className="mx-auto h-12 w-12 text-muted-foreground mb-4" />
-        <h3 className="text-lg font-semibold mb-2">Drop files here to upload</h3>
+        <h2 className="text-lg font-semibold mb-2">Drop files here to upload</h2>
         <p className="text-sm text-muted-foreground mb-4">Or click to select files from your computer</p>
         <label>
           <Button variant="outline" className="cursor-pointer" asChild>
@@ -128,7 +129,7 @@ export default function UploadPage() {
       {uploads.length > 0 && (
         <div className="bg-card border border-border rounded-xl overflow-hidden">
           <div className="flex items-center justify-between p-4 border-b border-border bg-muted">
-            <h3 className="font-semibold">Uploads ({uploads.length})</h3>
+            <h2 className="font-semibold">Uploads ({uploads.length})</h2>
             <Button variant="secondary" size="sm" onClick={copyAllImageLinks}>
               <Copy className="h-4 w-4 mr-2" /> Copy all image links
             </Button>

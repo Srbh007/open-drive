@@ -13,7 +13,9 @@ function isPublic(pathname: string): boolean {
 
 export default auth((req) => {
   const { nextUrl } = req
-  const isLoggedIn = Boolean(req.auth)
+  // Existence-only checks can pass an empty session (next-auth advisory); require a user id.
+  const userId = req.auth?.user?.id
+  const isLoggedIn = typeof userId === "string" && userId.length > 0
 
   if (isPublic(nextUrl.pathname)) {
     if (isLoggedIn && nextUrl.pathname === "/login") return NextResponse.redirect(new URL("/", nextUrl))

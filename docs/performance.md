@@ -26,7 +26,7 @@ Nov 9, 2026 · Owner: CTO
 | 2 | Lazy loading | Applies | `loading="lazy"`, thumbnails only for visible virtual rows; viewers dynamically imported | Lighthouse "offscreen images" |
 | 3 | Split code | Applies | Route splitting; `next/dynamic` for PdfViewer, DocxViewer, SheetViewer (SheetJS), CodeViewer (Shiki) | Build report |
 | 4 | Cache API responses | Applies | TanStack Query cache times in architecture §8; `ETag` = Drive version on thumbnails | Network tab |
-| 5 | CDN | Applies | Vercel CDN for static assets and `/i/*` (`s-maxage=31536000`) | `x-vercel-cache: HIT` |
+| 5 | CDN | Applies | Vercel CDN for static assets and `/i/*` (`s-maxage=86400`, `stale-while-revalidate=604800`) | `x-vercel-cache: HIT` |
 | 6 | Minify | Applies | Production build | Lighthouse |
 | 7 | Index the database | Applies | Indexes in architecture §4; browse uses (drive, parent, is_folder, name) | `EXPLAIN` in PGlite tests for items/files/changes queries |
 | 8 | Reduce re-renders | Applies | Virtualised items; memoised item rows; selection in store keyed by id | React Profiler on explorer |
@@ -40,7 +40,7 @@ Nov 9, 2026 · Owner: CTO
 | 16 | Connection pooling | Applies | Supabase transaction pooler (6543) + postgres-js `max: 5`, `prepare: false`; one client per function instance | Supabase connection graph flat under k6 |
 | 17 | Cache computed results | Applies | Google access tokens (TTL store: memory → Postgres, TTL expires_in−300, single-flight); API keys are looked up by indexed prefix on every call (no cache, so revoke is instant) | Hit rate in logs |
 | 18 | Fix N+1 | Applies | Items list joins annotations; folder-scope check is one CTE per request; path built in one CTE | Query count in tests |
-| 19 | Server-side caching | Applies | `/i/*` CDN; `/api/v1/openapi.json` static | Headers |
+| 19 | Server-side caching | Applies | `/i/*` CDN (1 day); `/api/v1/openapi.json` static | Headers |
 | 20 | Lighthouse audit | Applies | `lighthouserc.json` (login, offline; portal pages need a signed-in session, checked manually monthly) | Lighthouse CI |
 
 ## Why the first demo felt slow (2026-11-10)
@@ -52,6 +52,10 @@ Nov 9, 2026 · Owner: CTO
 What happens before a click: hovering a Drive/folder link or a folder loads its first page; when a folder opens, its first 8 sub-folders load while the browser is idle (2 at a time); resting 150 ms on a file (or selecting it) loads Google's large thumbnail and, for viewable files ≤ 15 MB, the bytes; the viewer opens on that thumbnail and loads the next/previous file; PDFs render from byte ranges with PDF.js. Never on data-saver/2G; at most 2 file loads at once (newest wins).
 
 Measured on the demo (production build, Lighthouse, no saved cache): Drive folder desktop 86 → 99 (CLS 0.268 → 0), Home mobile CLS 0.148 → 0, Home mobile performance 65 → 71 (limited by JS on a throttled phone CPU). With the saved cache a revisited folder renders with 0 API calls.
+
+## Tests
+
+`vitest.config.ts` sets `maxWorkers: 4`: every worker holds its own PGlite database, and unlimited workers ran the full suite out of memory.
 
 ## Load test (before launch)
 
@@ -72,8 +76,9 @@ None in the browser. Fonts are system fonts (Segoe UI Variable on Windows) with 
 | Platform theme (Settings → Appearance) | per server instance | 30 s | save on that instance; others within 30 s |
 | Folder items (browser) | TanStack Query | stale 30 s, kept 10 min | mutations invalidate; hover prefetch fills it |
 | Other client data (drives, me, dashboard) | TanStack Query | stale 60 s–5 min, kept 10 min | mutations invalidate; no refetch on window focus |
-| Thumbnails | browser (`private, max-age=86400`, ETag) | 1 day | Drive version change |
-| `/i/*` image bytes | Vercel CDN | 1 year | revoke + new slug |
+| Thumbnails | browser (`private`, ETag) | 7 days (`max-age=604800`) when the file has a Drive version, else 1 day | Drive version change |
+| `/i/*` image bytes | browser + Vercel CDN (`public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800`) | 1 day, plus 7 days stale-while-revalidate | a revoked link stops within a day |
+| Public link hits (`/s`, `/i`, `/r`, upload) for member-created links | per request | creator check adds the creator's user row (cached 10 s per instance) and its scope queries; owner and API-key links skip it | – |
 | `/r/*` raw links, `/d/*` signed links | not cached (`private, no-store`) | – | revoke / expiry act on the next request |
 | Saved folder lists, Drives, me, dashboard (names/metadata only) | localStorage `od-query-cache-v1` | 24 h; shown at once, refreshed when stale | sign-out, login page, another user signing in |
 | File bytes for the viewer | browser HTTP cache (URL has file version + user id) | 10 min (`private, max-age=600`) | new Drive version → new URL |
@@ -83,3 +88,9 @@ None in the browser. Fonts are system fonts (Segoe UI Variable on Windows) with 
 ## Bandwidth note
 
 `/d` and `/api/v1/files/:id/content` stream through Vercel functions; every downloaded GB counts toward Vercel data transfer. Alert at 500 GB/month (prd §12). If social publishing volume grows, add a dedicated streaming host — the token format does not change.
+
+## OD-136 Phase F (24 Nov 2026)
+- The portal layout has **no Suspense boundary** around the shell: the real frame and page are in the server HTML (a fallback made React reveal content 2–2.3 s late).
+- /team prefetches `["teams"]` and `["admin-users"]` on the server (owner/admin only); TeamTable stays a client-only chunk. First Load JS: /team 155 kB, /settings 207 kB (over 200 kB, open), /drive 245 kB.
+- Open: Drive folder and search pages (/drive/<id>) fetch items on the client — LCP 2.4–4.0 s on throttled mobile; server prefetch of the first page of items is the next step.
+- postcss pinned ≥ 8.5.18 via `pnpm.overrides` (build-time advisories).

@@ -1,3 +1,4 @@
+// Purpose: Google Drive fetch with a soft limit of 3 requests in flight per Drive and exponential backoff on 429/5xx.
 import 'server-only'
 import { AppError } from '@/server/api/errors'
 import { log } from '@/server/log'

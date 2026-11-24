@@ -111,13 +111,15 @@ export function TeamsPanel() {
   const admins = (users.data ?? []).filter((u) => u.role === "admin" && u.status === "approved")
 
   return (
-    <section className="mb-6 flex flex-col gap-3" aria-labelledby="teams-title">
+    // The /team page normally sends the teams with the HTML. If it could not, this min height (taller on phones, where
+    // the create form wraps to two rows) keeps the table below from moving while teams load (CLS).
+    <section className="mb-6 flex min-h-56 flex-col gap-3 sm:min-h-44" aria-labelledby="teams-title">
       <h2 id="teams-title" className="text-lg font-semibold">{MSG.teamsTitle}</h2>
       {isOwner && <CreateTeamForm admins={admins} />}
       {teams.isError ? (
         <p role="alert" className="text-sm text-danger">{errorMessage(teams.error)}</p>
       ) : teams.isLoading ? (
-        <div className="h-20 animate-pulse rounded-md bg-muted" aria-busy="true" />
+        <div className="h-20 animate-pulse rounded-md bg-muted" aria-busy="true"><span className="sr-only">{MSG.loading}</span></div>
       ) : (teams.data ?? []).length === 0 ? (
         <p className="text-sm text-muted-foreground">{isOwner ? MSG.teamsEmpty : MSG.teamsEmptyAdmin}</p>
       ) : (

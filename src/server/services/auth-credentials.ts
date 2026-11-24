@@ -23,10 +23,27 @@ export const PasswordSignInSchema = z.object({
 
 export const ChangePasswordSchema = z.object({ currentPassword: z.string().max(200).optional(), newPassword: PasswordSchema })
 
+/** Owner or team admin sets a new password for someone who forgot theirs (owner decision D4). */
+export const ResetPasswordSchema = z.object({ newPassword: PasswordSchema })
+
+/** How and when this session signed in (copied from the Auth.js session). */
+export type SessionSignIn = { via?: 'google' | 'password' | 'demo'; viaAt?: number }
+
+// A Google sign-in proves who someone is only at that moment: a session left open on a shared computer for days
+// must not let anyone replace the password without the old one. 15 minutes is enough to open Settings and save.
+export const GOOGLE_REAUTH_MS = 15 * 60_000
+
+/** True when this session signed in with Google in the last GOOGLE_REAUTH_MS (owner decision D4). */
+export function recentGoogleSignIn(signIn: SessionSignIn | undefined, now = Date.now()): boolean {
+  return signIn?.via === 'google' && typeof signIn.viaAt === 'number' && now - signIn.viaAt <= GOOGLE_REAUTH_MS
+}
+
 // 10 tries per 10 minutes per email and address, and 30 per email from anywhere (guessing from many addresses).
 const loginLimit = createLimiter('rl:login', 10, 600)
 const loginEmailLimit = createLimiter('rl:login-email', 30, 600)
 const passwordChangeLimit = createLimiter('rl:pw-change', 10, 600)
+// Per resetting owner/admin: stops a stolen admin session from cycling members' passwords quickly.
+const passwordResetLimit = createLimiter('rl:pw-reset', 10, 600)
 
 // Verified against when no password exists, so a missing account takes as long as a wrong password (no enumeration).
 let dummyHash: Promise<string> | null = null
@@ -107,12 +124,17 @@ export async function passwordSignIn(raw: unknown, ip: string): Promise<UserRow 
   }
 }
 
-/** Sets a first password (Google accounts) or changes one; changing needs the current password. */
-export async function changePassword(user: UserRow, input: z.infer<typeof ChangePasswordSchema>) {
+/**
+ * Sets a first password (Google accounts) or changes one; changing needs the current password, except within
+ * 15 minutes of a Google sign-in: Google just proved who this is, so a forgotten password can be replaced that
+ * way (owner decision D4).
+ */
+export async function changePassword(user: UserRow, input: z.infer<typeof ChangePasswordSchema>, signIn?: SessionSignIn) {
   if (!(await passwordChangeLimit.limit(user.id)).success) throw new AppError('RATE_LIMITED', 'Too many attempts, try again in a few minutes')
   const [cred] = await db.select().from(userCredentials).where(eq(userCredentials.userId, user.id)).limit(1)
-  if (cred && !(input.currentPassword && (await verifyPassword(input.currentPassword, cred.passwordHash)))) {
-    throw new AppError('FORBIDDEN', 'Current password is wrong')
+  if (cred && !recentGoogleSignIn(signIn) && !(input.currentPassword && (await verifyPassword(input.currentPassword, cred.passwordHash)))) {
+    const message = input.currentPassword ? 'Current password is wrong' : 'Enter your current password, or sign in with Google again to set a new one without it'
+    throw new AppError('FORBIDDEN', message)
   }
   const passwordHash = await hashPassword(input.newPassword)
   await db
@@ -124,4 +146,27 @@ export async function changePassword(user: UserRow, input: z.infer<typeof Change
   forgetUser(user.id)
   await writeAudit(cred ? 'user.password_change' : 'user.password_set', user.id, user.id)
   return { hasPassword: true, signedOut: Boolean(cred) }
+}
+
+/**
+ * Owner or team admin replaces someone's forgotten password (owner decision D4). Same reach as every other
+ * people action (users.ts assertManages). Ends all of that person's sessions; the caller shares the new password.
+ */
+export async function resetPassword(actor: UserRow, targetId: string, input: z.infer<typeof ResetPasswordSchema>) {
+  if (!(await passwordResetLimit.limit(actor.id)).success) throw new AppError('RATE_LIMITED', 'Too many attempts, try again in a few minutes')
+  // Loaded on demand: auth.ts imports this file, and the sign-in path (middleware too) should not pull in users.ts.
+  const { assertManages } = await import('@/server/services/users')
+  const target = await assertManages(actor, targetId)
+  const passwordHash = await hashPassword(input.newPassword)
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(userCredentials)
+      .values({ userId: target.id, passwordHash })
+      .onConflictDoUpdate({ target: userCredentials.userId, set: { passwordHash, updatedAt: new Date() } })
+    // Whoever knew or guessed the old password is signed out everywhere.
+    await tx.update(users).set({ sessionVersion: sql`${users.sessionVersion} + 1` }).where(eq(users.id, target.id))
+  })
+  forgetUser(target.id)
+  await writeAudit('user.password_reset', target.id, actor.id)
+  return { reset: true as const }
 }

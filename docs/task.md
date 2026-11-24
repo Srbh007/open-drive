@@ -2,6 +2,10 @@
 
 Newest plan on top. Finished tasks move to the Archive. Each task is 1–2 days and follows the SOP template.
 
+## OD-136 · Audit fixes (security, speed, accessibility, docs) · status 2026-11-24
+
+Plan and phases: `docs/plan-od136-audit-fixes.md`. Phases A, B, C, E built, tested (351 tests green) and reviewed APPROVE; Phase D (docs and rule fixes) is this docs pass. Lighthouse after: not yet run on a signed-in build; record the result here.
+
 ## v3.0 plan · Roles, teams, own Drives, password login, speed · approved by owner 2026-11-15
 
 ### Why

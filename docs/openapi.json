@@ -1595,7 +1595,7 @@
       "put": {
         "operationId": "changePassword",
         "summary": "Set or change own password",
-        "description": "Used by email + password sign-in. When a password already exists, currentPassword must match (403 otherwise). A Google-only account may set one without currentPassword.",
+        "description": "Used by email + password sign-in. When a password already exists, currentPassword must match (403 otherwise), except in a session that signed in with Google in the last 15 minutes (owner decision D4: Google proves who it is); an older Google session gets 403 asking to sign in with Google again. A Google-only account may set one without currentPassword.",
         "x-role": "any approved user",
         "security": [
           {
@@ -1681,12 +1681,111 @@
         }
       }
     },
+    "/api/v1/admin/users/{id}/password": {
+      "put": {
+        "operationId": "resetUserPassword",
+        "summary": "Reset someone's forgotten password",
+        "description": "Owner: anyone except the owner. Admin: members of teams they lead (never admins). Ends every session of that person (session_version raised); audit user.password_reset. 10 per 10 minutes per caller.",
+        "x-role": "owner or team admin",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "newPassword"
+                ],
+                "properties": {
+                  "newPassword": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 200
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password replaced",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "reset"
+                      ],
+                      "properties": {
+                        "reset": {
+                          "const": true
+                        }
+                      }
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
     "/api/v1/files/{fileId}/public-link": {
       "post": {
         "operationId": "createPublicLink",
         "summary": "Permanent public raw (/r) or image (/i) link",
         "x-scope": "links:create",
-        "description": "Creates, or returns the existing, permanent public link for a file inside the key's folders. kind raw (default) gives /r/<slug>/<filename.ext> with the real bytes and extension, e.g. for Amazon product images; kind image gives /i/<slug>.<ext>. Needs edit rights for users. Revoke it from the Links page.",
+        "description": "Creates, or returns the existing, permanent public link for a file inside the key's folders. kind raw (default) gives /r/<slug>/<filename.ext> with the real bytes and extension, e.g. for Amazon product images; kind image gives /i/<slug>.<ext>. Needs edit rights for users. Revoke it from the Links page. A link made by a team member stops working (410 on the public URL) once its creator is suspended or can no longer read the file; links made with an API key are not affected. If the existing link's creator lost access, it is turned off and a new one is made. 409 means the Drive is disconnected. The portal route POST /api/v1/share-links (not part of this contract) also answers 422 when a password is sent for a raw or image link, and 409 when the file already has a live link of that kind without the requested password or expiry (expiry counts as matching when it is within one day of the existing one).",
         "parameters": [
           {
             "name": "fileId",
@@ -1790,6 +1889,9 @@
           },
           "404": {
             "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"

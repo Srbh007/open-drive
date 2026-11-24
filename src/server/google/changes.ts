@@ -1,3 +1,4 @@
+// Purpose: Google Drive listing and changes feed used by the index sync (initial scan, start-page token, incremental changes, quota).
 import 'server-only'
 import { fetchWithToken, COMMON_FIELDS } from './drive'
 import { AppError } from '@/server/api/errors'

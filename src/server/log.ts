@@ -1,3 +1,4 @@
+// Purpose: structured JSON logging for Vercel logs; never pass secrets or tokens.
 import 'server-only';
 
 export const log = {

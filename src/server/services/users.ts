@@ -12,6 +12,7 @@ import { forgetUser } from '@/server/user-cache';
 import { ledUserIds, manageableDriveIds } from '@/server/access';
 import { leadsAnyTeam, teamsOfUsers } from '@/server/services/teams';
 import { writeAudit } from '@/server/audit';
+import { recentGoogleSignIn, type SessionSignIn } from '@/server/services/auth-credentials';
 
 export const UpdateUserSchema = z
   .object({
@@ -29,19 +30,25 @@ export function toPublicUser(u: UserRow, teamList: { id: string; name: string }[
   return { id: u.id, email: u.email, name: u.name, image: u.image, role: u.role, status: u.status, createdAt: u.createdAt, approvedAt: u.approvedAt, teams: teamList };
 }
 
-/** `/me`: the public user plus whether a password is set (Settings shows "set" or "change"). */
-export async function currentUser(u: UserRow) {
+/**
+ * `/me`: the public user plus whether a password is set (Settings shows "set" or "change") and whether this
+ * session signed in with Google in the last 15 minutes (then Settings asks for no current password; D4).
+ */
+export async function currentUser(u: UserRow, signIn?: SessionSignIn) {
   // Independent lookups run side by side: one database round trip instead of two.
   const [[cred], teamMap] = await Promise.all([
     db.select({ id: userCredentials.userId }).from(userCredentials).where(eq(userCredentials.userId, u.id)).limit(1),
     teamsOfUsers([u.id]),
   ]);
   const teamList = teamMap.get(u.id) ?? [];
-  return { ...toPublicUser(u, teamList), hasPassword: Boolean(cred) };
+  return { ...toPublicUser(u, teamList), hasPassword: Boolean(cred), signedInWithGoogle: recentGoogleSignIn(signIn) };
 }
 
-/** Owner and admins only; an admin may act on a member of a team they lead (never on admins or the owner). */
-async function assertManages(actor: UserRow, targetId: string): Promise<UserRow> {
+/**
+ * Owner and admins only; an admin may act on a member of a team they lead (never on admins or the owner).
+ * Exported so a password reset (auth-credentials.ts) follows exactly the same rule.
+ */
+export async function assertManages(actor: UserRow, targetId: string): Promise<UserRow> {
   if (actor.id === targetId) throw new AppError('FORBIDDEN', 'You cannot change your own access');
   const [target] = await db.select().from(users).where(eq(users.id, targetId)).limit(1);
   if (!target) throw new AppError('NOT_FOUND', 'User not found');
