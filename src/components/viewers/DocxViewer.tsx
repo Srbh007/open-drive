@@ -31,7 +31,7 @@ export function DocxViewer({ src }: DocxViewerProps) {
             inWrapper: false,
             ignoreWidth: false,
             ignoreHeight: false,
-            ignoreFonts: false,
+            ignoreFonts: true, // embedded @font-face rules are dropped by sanitizeRenderedDom anyway; don't build them
             breakPages: true,
             renderAltChunks: false, // altChunks become same-origin <iframe srcdoc> (script execution)
           });

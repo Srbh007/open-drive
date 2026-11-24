@@ -6,7 +6,7 @@ import { db } from '@/server/db'
 import { driveAccounts, files, uploadSessions } from '@/server/db/schema'
 import { AppError } from '@/server/api/errors'
 import type { Actor, UserRow } from '@/server/api/actor'
-import { assertDriveAccess, assertRowAccess, loadFileForActor, type FileRow } from '@/server/access'
+import { assertDriveAccess, assertRowAccess, loadFileForActor, userScope, type FileRow } from '@/server/access'
 import { createResumableSession, putChunk } from '@/server/google/upload'
 import { getAccessToken } from '@/server/google/tokens'
 import { fetchDriveFile, indexDriveFile } from '@/server/indexer'
@@ -71,7 +71,16 @@ export const DirectCompleteSchema = z.object({
   title: z.string().trim().max(500).optional(),
 })
 
+/** True when the user can write somewhere in this Drive: whole-Drive edit rights or an edit grant on one of its folders. */
+async function canWriteInDrive(user: UserRow, driveAccountId: string): Promise<boolean> {
+  const scope = await userScope(user)
+  if (scope.all || scope.drives.get(driveAccountId) === true) return true
+  return scope.folders.some((g) => g.driveId === driveAccountId && g.canEdit)
+}
+
 export async function completeDirect(user: UserRow, body: z.infer<typeof DirectCompleteSchema>) {
+  // Before any Google call: a caller with no edit rights anywhere in this Drive must not be able to probe Google file ids on it.
+  if (!(await canWriteInDrive(user, body.driveAccountId))) throw new AppError('FORBIDDEN', 'Edit rights required')
   // Check where Google put the file BEFORE indexing it: the user needs edit rights on that folder.
   const google = await fetchDriveFile(body.driveAccountId, body.providerFileId)
   const parentId = google.parents?.[0]
