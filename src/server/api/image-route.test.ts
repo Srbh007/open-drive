@@ -35,6 +35,6 @@ describe('GET /i/:slug', () => {
     fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({ start: (c) => { c.enqueue(new Uint8Array([1])); c.close() } }), { status: 200, headers: { 'content-length': '1' } }))
     const res = await iRoute.GET(new Request(`https://drive.example.com/i/${link.slug}.jpg`), { params: Promise.resolve({ slug: `${link.slug}.jpg` }) })
     expect(res.status).toBe(200)
-    expect(res.headers.get('cache-control')).toBe('public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800')
+    expect(res.headers.get('cache-control')).toBe('public, max-age=86400, s-maxage=86400, stale-while-revalidate=3600')
   })
 })

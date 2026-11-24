@@ -12,9 +12,9 @@ import { api, errorMessage } from "@/lib/api-client"
 import { API } from "@/lib/api-routes"
 import { driveColor } from "@/lib/drive-color"
 import { MSG } from "@/lib/messages"
-import { isOwnerRole } from "@/components/explorer/use-explorer-data"
+import { isOwnerRole, queryKeys, useDrives, useMe } from "@/components/explorer/use-explorer-data"
 import { PasswordForm } from "@/components/settings/PasswordForm"
-import type { AppSettings, CurrentUser, DriveSummary } from "@/lib/types"
+import type { AppSettings, DriveSummary } from "@/lib/types"
 
 const DRIVE_CONNECT_TOASTS: Record<string, () => void> = {
   connected: () => toast.success("Drive connected"),
@@ -24,9 +24,11 @@ const DRIVE_CONNECT_TOASTS: Record<string, () => void> = {
 
 export default function SettingsPage() {
   const qc = useQueryClient()
-  const [drives, setDrives] = useState<DriveSummary[]>([])
-  const [isOwner, setIsOwner] = useState(false)
-  const [me, setMe] = useState<CurrentUser | null>(null)
+  // The signed-in user and the Drive list come from the shell's cache (the portal layout loads both on the server),
+  // so the password form and the Drive table are in the first HTML instead of waiting for two client fetches.
+  const { data: me } = useMe()
+  const { data: drives = [] } = useDrives()
+  const isOwner = isOwnerRole(me?.role)
   const [linkDefault, setLinkDefault] = useState<"edit" | "view">("edit")
   const [linkExpiry, setLinkExpiry] = useState<string>("never")
 
@@ -38,28 +40,19 @@ export default function SettingsPage() {
       url.searchParams.delete("drive")
       window.history.replaceState(null, "", url.toString())
     }
-
-    async function load() {
-      try {
-        const current = await api.get<CurrentUser>(API.me)
-        setMe(current)
-        const owner = isOwnerRole(current.role)
-        setIsOwner(owner)
-        if (owner) applySettings(await api.get<AppSettings>(API.settings))
-        setDrives(await api.get<DriveSummary[]>(API.drives))
-      } catch (err) {
-        toast.error("Failed to load settings", { description: errorMessage(err) })
-      }
-    }
-    void load()
   }, [])
+
+  useEffect(() => {
+    if (!isOwner) return
+    api.get<AppSettings>(API.settings).then(applySettings, (err: unknown) => toast.error(MSG.settingsLoadFailed, { description: errorMessage(err) }))
+  }, [isOwner])
 
   const disconnect = async (id: string) => {
     if (!confirm("Are you sure you want to disconnect this drive?")) return
     try {
       await api.del<unknown>(API.drive(id))
       toast.success("Drive disconnected")
-      setDrives(prev => prev.filter(d => d.id !== id))
+      qc.setQueryData<DriveSummary[]>(queryKeys.drives, (prev) => prev?.filter((d) => d.id !== id))
       // The nav pane, This PC, Home and Upload read these; drop them so the Drive disappears everywhere.
       for (const key of [["drives"], ["dashboard"], ["gallery"], ["favorites"], ["links"]]) void qc.invalidateQueries({ queryKey: key })
     } catch (err) {

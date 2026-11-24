@@ -88,3 +88,9 @@ None in the browser. Fonts are system fonts (Segoe UI Variable on Windows) with 
 ## Bandwidth note
 
 `/d` and `/api/v1/files/:id/content` stream through Vercel functions; every downloaded GB counts toward Vercel data transfer. Alert at 500 GB/month (prd §12). If social publishing volume grows, add a dedicated streaming host — the token format does not change.
+
+## OD-136 Phase F (24 Nov 2026)
+- The portal layout has **no Suspense boundary** around the shell: the real frame and page are in the server HTML (a fallback made React reveal content 2–2.3 s late).
+- /team prefetches `["teams"]` and `["admin-users"]` on the server (owner/admin only); TeamTable stays a client-only chunk. First Load JS: /team 155 kB, /settings 207 kB (over 200 kB, open), /drive 245 kB.
+- Open: Drive folder and search pages (/drive/<id>) fetch items on the client — LCP 2.4–4.0 s on throttled mobile; server prefetch of the first page of items is the next step.
+- postcss pinned ≥ 8.5.18 via `pnpm.overrides` (build-time advisories).

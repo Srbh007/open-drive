@@ -82,3 +82,13 @@ Gate: typecheck, lint, rules, all tests, build green + APPROVE. Rollback: one co
 
 ## Approval needed
 Reply **"Approve, start"** (A, B, C in parallel, then D), and answer Q1.
+
+### Phase F — paint real content from the server (LCP) · approved 24 Nov 2026 ("complete everything")
+Finding (Lighthouse mobile, LCP phases): server answers in ~30 ms, nothing render-blocking, but **render delay is 2.4–3.0 s**: the portal shell sends `ShellSkeleton` in the HTML and draws the real frame and page only after JavaScript hydrates (and `/team` panels are `ssr: false`). Goal: the first meaningful content (shell frame, Drive list, Team/Settings headings and text) is in the server HTML, so LCP < 2.5 s on mobile without layout shift.
+| File | Change | Existing? |
+|---|---|---|
+| `src/components/explorer/ExplorerShell.tsx`, `use-place.ts`, `location.ts`, `NavPane.tsx`, `AddressBar.tsx` | Make the shell render on the server (find what forces the Suspense fallback — client-only APIs, `window`, store reads — and make them SSR-safe), keep the restore-cache/prefs logic after hydration | **changes existing** |
+| `src/app/(portal)/layout.tsx` | Keep server prefetch; Suspense fallback only as a last resort | **changes existing** |
+| `src/app/(portal)/team/page.tsx`, `settings/page.tsx` | Static headings/descriptions rendered by the server; heavy interactive parts still split | **changes existing** |
+| tests (Sonnet) + Lighthouse | HTML of /drive contains Drive labels; no hydration errors in the browser console; LCP < 2.5 s, CLS < 0.1 | — |
+| `pnpm.overrides` in `package.json` | `postcss` ≥ 8.5.18 (build-time advisories) | **changes existing** |

@@ -132,10 +132,6 @@ async function issueLink(
   // A link whose creator lost access no longer serves (getLinkTarget says 410); handing it back would give the
   // caller a dead URL, so it is turned off and a fresh one made for the caller.
   const dead = Boolean(existing?.createdBy && isActive(existing) && !(await creatorAllows(await loadUserRow(existing.createdBy), kind, file)))
-  if (existing && dead) {
-    await db.update(links).set({ revokedAt: new Date() }).where(eq(links.id, existing.id))
-    await writeAudit('link.revoke', `${file.id} ${REVOKE_NOTE}`, opts.auditBy, existing.slug)
-  }
   if (existing && !dead && isActive(existing)) {
     // Protection was asked for that the live link lacks (or a different password): handing back the old link
     // would look like success, so the caller must turn it off first.
@@ -148,15 +144,17 @@ async function issueLink(
   }
 
   const slug = nanoid(21)
-  await db.insert(links).values({
-    slug,
-    kind,
-    fileId: file.id,
-    createdBy: opts.createdBy,
-    expiresAt: opts.expiresAt,
-    passwordHash: opts.password ? await hashPassword(opts.password) : null,
+  const passwordHash = opts.password ? await hashPassword(opts.password) : null
+  // Revoking the dead link and inserting its replacement commit together, so a failed insert never leaves the
+  // file with its old link off and nothing in its place.
+  await db.transaction(async (tx) => {
+    if (existing && dead) await tx.update(links).set({ revokedAt: new Date() }).where(eq(links.id, existing.id))
+    await tx.insert(links).values({ slug, kind, fileId: file.id, createdBy: opts.createdBy, expiresAt: opts.expiresAt, passwordHash })
+    await tx.insert(auditLog).values([
+      ...(existing && dead ? [{ action: 'link.revoke', target: `${file.id} ${REVOKE_NOTE}`, userId: opts.auditBy, linkSlug: existing.slug }] : []),
+      { action: 'link.create', target: opts.auditNote ? `${file.id} ${opts.auditNote}` : file.id, userId: opts.auditBy, linkSlug: slug },
+    ])
   })
-  await writeAudit('link.create', opts.auditNote ? `${file.id} ${opts.auditNote}` : file.id, opts.auditBy, slug)
   return { slug, kind, url: linkUrl(kind, slug, file), created: true, name: file.title ?? file.name }
 }
 
@@ -252,15 +250,20 @@ export async function createShareLinksBulk(user: UserRow, input: z.infer<typeof 
     if (!existing) fresh.push({ slug, kind, fileId, createdBy: user.id, expiresAt })
     made.push({ fileId, name: row.file.title ?? row.file.name, url: linkUrl(kind, slug, row.file) })
   }
-  if (dead.length > 0) await db.update(links).set({ revokedAt: new Date() }).where(inArray(links.id, dead.map((l) => l.id)))
-  if (fresh.length > 0) await db.insert(links).values(fresh)
-  // One multi-row insert: the same per-link rows issueLink writes, plus the batch summary.
+  // One multi-row audit insert: the same per-link rows issueLink writes, plus the batch summary.
   const audit: (typeof auditLog.$inferInsert)[] = [
     ...dead.map((l) => ({ action: 'link.revoke', target: `${l.fileId} ${REVOKE_NOTE}`, userId: user.id, linkSlug: l.slug })),
     ...fresh.map((l) => ({ action: 'link.create', target: l.fileId, userId: user.id, linkSlug: l.slug })),
   ]
   if (made.length > 0) audit.push({ action: 'link.bulk_create', target: `${made.length} links (${fresh.length} new)`, userId: user.id })
-  if (audit.length > 0) await db.insert(auditLog).values(audit)
+  // Revokes, new links and audit rows commit together: a failed insert must not leave dead links off unreplaced.
+  if (audit.length > 0) {
+    await db.transaction(async (tx) => {
+      if (dead.length > 0) await tx.update(links).set({ revokedAt: new Date() }).where(inArray(links.id, dead.map((l) => l.id)))
+      if (fresh.length > 0) await tx.insert(links).values(fresh)
+      await tx.insert(auditLog).values(audit)
+    })
+  }
   return { links: made, skipped }
 }
 

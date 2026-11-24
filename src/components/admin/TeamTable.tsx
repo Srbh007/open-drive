@@ -72,7 +72,7 @@ export function TeamTable() {
 
   async function resetPassword(user: User) {
     const who = user.name ?? user.email
-    if (!confirm(MSG.confirmResetPassword(who))) return
+    if (!confirm(user.role === "admin" ? MSG.confirmResetAdminPassword(who) : MSG.confirmResetPassword(who))) return
     const password = tempPassword()
     setResetting(user.id)
     try {
@@ -99,13 +99,14 @@ export function TeamTable() {
   const pendingUsers = users.filter(u => u.status === "pending")
   const members = users.filter(u => u.status !== "pending")
 
-  // Same min height as the /team page placeholder and the loaded table, so the box does not collapse then grow (CLS).
-  if (loading) return <div className="min-h-80 w-full animate-pulse rounded-md bg-muted" aria-busy="true" />
+  // Same min height as the /team page placeholder. Only while loading: the table is the last thing on the page, so
+  // its real height moves nothing, and an empty tab must not keep a tall blank box.
+  if (loading) return <div className="min-h-80 w-full animate-pulse rounded-md bg-muted" aria-busy="true"><span className="sr-only">{MSG.loading}</span></div>
   if (usersQuery.isError) return <p role="alert" className="text-sm text-danger">{errorMessage(usersQuery.error)}</p>
 
   return (
     <>
-    <Tabs defaultValue="members" className="min-h-80 w-full">
+    <Tabs defaultValue="members" className="w-full">
       <TabsList>
         <TabsTrigger value="members">Members</TabsTrigger>
         <TabsTrigger value="pending">

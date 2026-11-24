@@ -18,9 +18,9 @@ export const GET = defineByteRoute({
     if (!(await imageLimit.limit(clientIp(req))).success) throw new AppError('RATE_LIMITED', 'Too many requests', undefined, { 'Retry-After': '60' })
     const { link, file } = await getLinkTarget(params.slug)
     if (link.kind !== 'image' || !file.mimeType.startsWith('image/')) throw new AppError('NOT_FOUND', 'Not found')
-    // One day at the CDN (not a year, not immutable): a revoked or no-longer-allowed image link must stop
-    // serving within a day; stale-while-revalidate keeps product pages fast while the edge re-checks the link.
-    const cacheControl = 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800'
+    // One day at the CDN (not a year, not immutable): a revoked or no-longer-allowed image link must stop serving
+    // within about a day; a one-hour stale-while-revalidate keeps product pages fast without stretching that bound.
+    const cacheControl = 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=3600'
     return streamFile(file, { signal: req.signal, cacheControl, headers: { 'x-robots-tag': 'noindex' } })
   },
 })

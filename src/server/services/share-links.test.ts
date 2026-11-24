@@ -9,10 +9,15 @@ import { auditLog, driveAccounts, files, links, userDriveAccess, users } from '@
 let db: TestDb
 vi.mock('@/server/db', () => ({ db: lazyDb(() => db) }))
 vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: () => undefined }))
+vi.mock('nanoid', async (orig) => {
+  const real = await orig<typeof import('nanoid')>()
+  return { ...real, nanoid: vi.fn((size?: number) => real.nanoid(size)) }
+})
 vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://drive.example.com')
 
 const { hashPassword, verifyPassword, createShareLink, createShareLinksBulk, updateShareLink, revokeShareLink, getLinkTarget } = await import('./share-links')
 const { clearUserCache } = await import('@/server/user-cache')
+const { nanoid } = await import('nanoid')
 
 describe('Links Password Utilities', () => {
   it('should hash and verify a password correctly', async () => {
@@ -166,6 +171,20 @@ describe('createShareLinksBulk', () => {
     expect(revoke[0]).toMatchObject({ target: `${s.video.id} creator lost access`, linkSlug: old.slug })
     expect(await auditCount('link.create')).toBe(2) // editor's original + the fresh one
     expect(await auditCount('link.bulk_create')).toBe(1)
+  })
+
+  it('a failing link insert rolls back: the dead link is not revoked and nothing is audited', async () => {
+    const old = await createShareLink(s.editor, { fileId: s.video.id, kind: 'view' })
+    await db.update(users).set({ status: 'suspended' }).where(eq(users.id, s.editor.id))
+    clearUserCache()
+    const creates = await auditCount('link.create')
+    vi.mocked(nanoid).mockReturnValueOnce(old.slug as never) // duplicate slug: the insert fails
+    await expect(createShareLinksBulk(s.owner, { fileIds: [s.video.id], kind: 'view' })).rejects.toThrow()
+    const [oldRow] = await db.select().from(links).where(eq(links.slug, old.slug))
+    expect(oldRow.revokedAt).toBeNull()
+    expect(await auditCount('link.revoke')).toBe(0)
+    expect(await auditCount('link.create')).toBe(creates)
+    expect(await auditCount('link.bulk_create')).toBe(0)
   })
 })
 

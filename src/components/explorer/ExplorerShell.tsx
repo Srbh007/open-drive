@@ -56,9 +56,9 @@ function useLinkPrefetch() {
 }
 
 /**
- * Puts the saved folder lists back (prd F27). It runs here, inside the Suspense boundary the shell hydrates in,
- * once the whole shell has hydrated and before its first paint: earlier, the still-hydrating shell would render
- * restored data the server never sent (hydration mismatch). Restored data is shown at once and refreshed quietly.
+ * Puts the saved folder lists back (prd F27). It runs in a layout effect, so only after the server HTML of the
+ * shell and page has hydrated: restoring during render would show data the server never sent (React hydration
+ * error 418). Restored data is shown at once and refreshed quietly.
  */
 function useSavedQueryCache() {
   const qc = useQueryClient()
@@ -69,7 +69,8 @@ export function ExplorerShell({ children }: { children: React.ReactNode }) {
   const place = usePlace()
   const trackLocation = useExplorerStore((s) => s.trackLocation)
   const loadPrefs = useExplorerStore((s) => s.loadPrefs)
-  // Before the first paint and before any folder is fetched: the saved view/sort decide the layout and the query.
+  // Right after hydration (the server rendered the defaults) and before any folder is fetched: the saved view/sort
+  // decide the layout and the query.
   React.useLayoutEffect(() => loadPrefs(), [loadPrefs])
   React.useEffect(() => trackLocation(place.url), [place.url, trackLocation])
   useNavigationShortcuts(place)
@@ -82,19 +83,6 @@ export function ExplorerShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-0 flex-1">
         <NavPane location={place.location} />
         <main id="main" className="od-scroll flex min-w-0 flex-1 flex-col overflow-y-auto bg-card">{children}</main>
-      </div>
-    </div>
-  )
-}
-
-/** Server-rendered frame shown until the URL-dependent shell hydrates (keeps layout stable, no CLS). */
-export function ShellSkeleton() {
-  return (
-    <div className="flex h-dvh flex-col bg-background" aria-busy="true">
-      <div className="h-12 shrink-0 border-b border-border bg-muted" />
-      <div className="flex min-h-0 flex-1">
-        <div className="hidden w-[248px] shrink-0 border-r border-border bg-muted lg:block" />
-        <div className="flex-1 bg-card" />
       </div>
     </div>
   )

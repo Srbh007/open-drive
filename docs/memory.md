@@ -41,6 +41,9 @@ Newest entries on top. Add a line the same day you learn something.
 
 ## Known issues and gotchas
 
+- 2026-11-24 · Signed-in pages painted 2.4–3 s late (LCP render delay): a `<Suspense fallback>` around the shell in the force-dynamic portal layout made React stream the skeleton first and reveal the real page through its throttled `$RC` script · fix: no Suspense boundary around the shell; /team server-prefetches teams + users; settings reads the prefetched me/drives · checked: curl HTML holds the real content; mobile LCP 0.5–1.1 s, CLS 0 (OD-136 Phase F)
+- Gotcha · `dynamic(..., { ssr: false })` is not allowed in a server component (Next 15): keep it in a small client wrapper file (e.g. `team/team-table-slot.tsx`)
+
 - 2026-11-24 · OD-136 audit results: static checks green (run with 4 test workers); CTO audit and network audit both REQUEST CHANGES, fixed, then APPROVED; Lighthouse before: performance 89–99, accessibility 94–100, LCP 2.8–3.3 s on /drive, /team, /settings. Lighthouse after: see task.md. Plan: `docs/plan-od136-audit-fixes.md`
 - Gotcha · Node `BlockList` with an IPv6 `::ffff:0:0/96` subnet also matches every IPv4 address, so that rule blocked all IPv4; unwrap hex-form IPv4-mapped addresses and fail closed instead (`ssrf.ts`)
 - Gotcha · The WHATWG URL parser throws on IPv6 zone ids (`fe80::1%eth0`); treat the throw as "blocked", never as "allowed"
