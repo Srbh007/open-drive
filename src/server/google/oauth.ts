@@ -1,5 +1,7 @@
+// Purpose: Google OAuth for connecting a Drive: consent URL, code exchange, token revoke and the profile/about lookups made at connect time.
 import 'server-only'
 import { env } from '@/env'
+import { log } from '@/server/log'
 import { z } from 'zod'
 
 const tokenResponseSchema = z.object({
@@ -57,7 +59,7 @@ export async function revokeToken(token: string) {
     body: new URLSearchParams({ token }),
   })
   if (!res.ok) {
-    console.warn(`Failed to revoke token: ${res.status}`)
+    log.warn(`Failed to revoke token: ${res.status}`)
   }
 }
 

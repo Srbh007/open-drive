@@ -1,3 +1,4 @@
+// Purpose: authenticated Google Drive fetch (adds the Drive's access token, goes through the retry limiter) and the shared metadata field list.
 import 'server-only'
 import { getAccessToken } from './tokens'
 import { fetchWithBackoff } from './limit'

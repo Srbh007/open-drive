@@ -33,7 +33,7 @@ flowchart LR
 | App Router pages | Explorer UI, settings, team, public `/s/` page. Display and input only. |
 | `/api/v1` handlers | Parse → resolve actor → authorise → call a `src/server` service → standard response. |
 | `/d/[token]/[filename]` | Verify signed token, stream raw bytes from Google with Range. No session. |
-| Vercel Cron | `sync` every 5 min, `webhooks` every 1 min, `watch-renew` every 6 h, `cleanup` daily. |
+| Vercel Cron | Hobby plan, two daily crons: `cleanup` 02:30 UTC (retention purge, and it also retries due webhook deliveries) and `watch-renew` 03:00 UTC. `sync` and `webhooks` have routes but no schedule: sync runs on Google push, webhooks in `after()` and in the daily cleanup. |
 | Supabase Postgres | File index, users, teams, Drives, links, API keys, events, webhooks. Database only: no Supabase Auth, no Supabase Storage. |
 | TTL store (`ttl-cache.ts`, `ratelimit.ts`) | Process memory over Postgres UNLOGGED tables `cache_entries` (encrypted Google access tokens) and `rate_limits` (fixed windows per IP / per key). Replaced Upstash in OD-130. |
 | Google Drive | Stores every byte. Open Drive never keeps file contents. |
@@ -305,8 +305,8 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 
 | Method | Route | Auth | Purpose (was) |
 |---|---|---|---|
-| GET | /api/v1/me | S | Current user, role, `teams: { id, name }[]`, `hasPassword` |
-| PUT | /api/v1/me/password | S | Set or change own password `{ currentPassword?, newPassword }` (scrypt; current password required when one is set) |
+| GET | /api/v1/me | S | Current user, role, `teams: { id, name }[]`, `hasPassword`, `signedInWithGoogle` (this session signed in with Google in the last 15 minutes) |
+| PUT | /api/v1/me/password | S | Set or change own password `{ currentPassword?, newPassword }` (scrypt; current password required when one is set, except in a session that signed in with Google in the last 15 minutes: Google just proved who it is, owner decision D4; an older session gets 403 asking to sign in with Google again) |
 | GET | /api/v1/drives | S | Visible Drives + quota + `canEdit` per Drive (`/api/drives`) |
 | PATCH DELETE | /api/v1/drives/:id | S (Drive manager) | Label/colour; disconnect. Own Drives; admins also team members' Drives; owner all (`/api/drives/[id]`) |
 | GET | /api/v1/drives/connect | S | Redirect to Google consent (`/api/connect/drive`) |
@@ -325,15 +325,16 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 | POST | /api/v1/files/:id/google-edit | S (edit right) | Grant writer, return `webViewLink` |
 | GET | /api/v1/files/:id/thumbnail | S \| K:files:read | Thumbnail bytes (`/api/thumb/[id]`) |
 | GET | /api/v1/files/:id/content | S | Stream with Range (`/api/stream/[id]`). `?v=<version>&u=<userId>` (both matching) → `private, max-age=600` so the browser reuses prefetched bytes; otherwise `private, max-age=0` |
-| GET POST DELETE | /api/v1/favorites | S | (`/api/favorites`) |
+| GET | /api/v1/favorites | S | List own favorites (`/api/favorites`). Add/remove goes through `PATCH /files/:id/annotations` |
 | GET | /api/v1/search | S | `q, type, drive, favorites, page, limit` (`/api/search`) |
 | GET | /api/v1/dashboard | S | (`/api/dashboard`) |
-| GET POST | /api/v1/share-links | S (edit right) | List / create `/s`, `/i` and `/r` links: `{ fileId, kind: edit\|view\|image\|raw }` → `{ slug, url }` (`/api/links`) |
-| PATCH DELETE | /api/v1/share-links/:slug | S creator\|admin | (`/api/links/[slug]`) |
-| GET POST | /api/v1/admin/users | S admin | Owner: all users; admin: members of their teams (`/api/admin/users`) |
+| GET POST | /api/v1/share-links | S (edit right) | List / create `/s`, `/i` and `/r` links: `{ fileId, kind: edit\|view\|image\|raw }` → `{ slug, url }` (`/api/links`). `password` on `raw`/`image` → 422. A second request for a kind that already has a live link returns it; asking for a password or expiry that link lacks → 409 (expiry matches within one day) |
+| PATCH DELETE | /api/v1/share-links/:slug | S owner, or creator with edit right on the file | Change expiry (audit `link.update`) / revoke (`/api/links/[slug]`) |
+| GET | /api/v1/admin/users | S admin | Owner: all users; admin: members of their teams (`/api/admin/users`). People are created by signing in, not by this route |
 | PATCH | /api/v1/admin/users/:id | S admin | Approve, suspend (admin: own team members only); role (owner only) |
 | GET PUT | /api/v1/admin/users/:id/drive-access | S admin | Drives the caller can manage: owner all; admin own and team members' |
 | GET PUT | /api/v1/admin/users/:id/folder-access | S admin | Folder grants `[{ folderId, canEdit }]` → `[{ folderId, name, path, driveId, driveLabel, canEdit }]` (prd F24) |
+| PUT | /api/v1/admin/users/:id/password | S admin | Reset a forgotten password `{ newPassword }` → `{ reset: true }` (D4). Owner: anyone except the owner; admin: members of teams they lead (never admins). Raises the person's `session_version` (all their sessions end); audit `user.password_reset`; 10 per 10 min per caller |
 | GET | /api/v1/teams | S admin or owner | Owner: every team; admin: teams they lead (`services/teams.ts`) |
 | POST | /api/v1/teams | S owner | Create `{ name, adminId }` (adminId = approved user with role admin); 201 |
 | PATCH DELETE | /api/v1/teams/:id | S owner | Rename, change admin / delete team |
@@ -341,7 +342,7 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 | DELETE | /api/v1/teams/:id/members/:userId | S owner or the team's admin | Remove member |
 | GET PATCH | /api/v1/settings | S (PATCH owner) | Link defaults, upload rules, view prefs |
 | POST | /api/v1/share-links/bulk | S (edit right) | `{ fileIds[] (≤ 500), kind }` → `{ links: [{ fileId, name, url }], skipped: [{ fileId, name, reason }] }` (prd F25) |
-| GET | /api/v1/appearance | public | Current platform theme `{ light, dark, font, radius }` (no secrets; also inlined into every page) |
+| GET | /api/v1/appearance | S | Current platform theme `{ light, dark, font, radius }` (no secrets; also inlined into every page) |
 | PUT | /api/v1/appearance | S owner | Save theme; validated (hex, font allow-list, radius, contrast); audited (prd F26) |
 | GET POST | /api/v1/api-keys | S owner | List (with `folders: [{ id, name, path }]`) / create (secret once) |
 | PATCH DELETE | /api/v1/api-keys/:id | S owner | Rename, folders, scopes / revoke |
@@ -352,8 +353,8 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 
 | Method | Route | Auth | Purpose |
 |---|---|---|---|
-| GET | /s/:slug | P | Share page (unchanged path) |
-| GET | /i/:slug(.jpg) | P | Image bytes, `public, s-maxage=31536000, immutable` (kept for existing product pages) |
+| GET | /s/:slug | P | Share page (unchanged path). Every public link (`/s`, `/i`, `/r`, guest upload) goes through `getLinkTarget` (`services/share-links.ts`): a link made by a member answers 410 once its creator is suspended or can no longer read the file (edit for upload links); owner-made and API-key links are exempt |
+| GET | /i/:slug(.jpg) | P | Image bytes, `public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800` (a revoked link stops within a day; kept for existing product pages) |
 | GET HEAD | /r/:slug/:filename | P (rate-limited) | **Public raw link** (prd F23): raw bytes for any file type, Range/206, Google-native files exported (docx/xlsx/pptx), `X-Robots-Tag: noindex`; always `private, no-store` (revoke is immediate); active types (html, svg, xml, js) forced to download; CSP `sandbox; default-src 'none'` on every byte route; revoked → 410 |
 | GET | /api/v1/public/s/:slug/download | P + unlock cookie | (`/api/s/[slug]/download`) |
 | POST | /api/v1/public/s/:slug/unlock | P | Password unlock |
@@ -365,7 +366,7 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 
 ## 6. Auth and sessions
 
-- **Humans:** Auth.js v5 with two providers on one account: Google, and email + password (Credentials `id: password`; scrypt hash in `user_credentials`, `src/server/password.ts`). JWT session cookie (httpOnly, Secure, SameSite=Lax), 30-day rolling. Password sign-in is limited to 10 tries per 10 min per email and IP. The first sign-in with an address in `OWNER_EMAILS` (Google, or password when no account exists yet) creates the approved owner; any other new sign-in creates a `pending` user. Every request re-reads the user row: suspension is instant.
+- **Humans:** Auth.js v5 with two providers on one account: Google, and email + password (Credentials `id: password`; scrypt hash in `user_credentials`, `src/server/password.ts`). JWT session cookie (httpOnly, Secure, SameSite=Lax), 30-day rolling. Password sign-in is limited to 10 tries per 10 min per email and IP. The first Google sign-in with an address in `OWNER_EMAILS` creates the approved owner; password sign-up can never create or claim the owner (the owner signs in with Google first, then may add a password in Settings); any other new sign-in creates a `pending` user. The user row is re-read through a per-instance 10 s cache, so suspension and role changes apply within about 10 s. The session carries `via: 'google' | 'password' | 'demo'` and `viaAt` (how and when it signed in, set once at sign-in); within 15 minutes of a Google sign-in (`GOOGLE_REAUTH_MS`) `/me` returns `signedInWithGoogle: true` and the session may set a new password without the current one. A forgotten password is reset by the owner or a team admin (`PUT /api/v1/admin/users/:id/password`), or by the person signing in with Google and setting a new one.
 - **Services:** `Authorization: Bearer od_live_<prefix>_<secret>`. Lookup by prefix, constant-time compare of SHA-256(secret + pepper), then revoked/expired checks, then the per-key rate limit. Keys are never accepted in query strings.
 - **`resolveActor(req)`** (`src/server/api/actor.ts`) returns `{ kind: "user", user }` or `{ kind: "key", key }`. A route declares `auth: "session" | "key" | "either" | "public" | "cron"` and the scope it needs.
 - **Access check** (`src/server/access.ts`, one function for all routes): user → own Drives + `user_drive_access` (whole Drives) + `user_folder_access` (folders and everything below them; prd F24); admin also gets the Drives of team members; owner sees all. Edit rights come from ownership and grants, never from the role alone (owner excepted); key → scope present **and** target is in, or under, one of `folder_ids`. The check uses a recursive CTE up the `parent_provider_id` chain inside the same Drive (depth ≤ 64). It always loads the row first and authorises the row's real Drive and parents, so a guessed id gives 404/403 (IDOR-safe).
@@ -383,7 +384,7 @@ Relations: drive_accounts 1-n files · files 1-1 annotations · files 1-n links 
 
 ## 6a. Owner protection (server-only)
 
-- The owner is whoever signs in with an address listed in `OWNER_EMAILS` (env, comma-separated): a Google-verified address, or email + password when no account exists yet. The check lives only in `src/server/auth.ts` (sign-in callback) and `src/server/services/auth-credentials.ts`; no frontend code knows the owner addresses, and the UI only ever sees `role`.
+- The owner is whoever signs in with an address listed in `OWNER_EMAILS` (env, comma-separated): a Google-verified address only (password sign-up never creates or claims the owner). The check lives only in `src/server/auth.ts` (sign-in callback) and `src/server/services/auth-credentials.ts`; no frontend code knows the owner addresses, and the UI only ever sees `role`.
 - The owner is promoted on every sign-in, can never be demoted, suspended or removed through any API (`services/users.ts` guards), and only the owner can set roles or create teams.
 - Demo sign-in (local preview) exists only when `DEMO_LOGIN=1`, the app URL is `http://localhost`/`127.0.0.1`, and the code is not running on Vercel — three independent guards.
 
@@ -416,9 +417,9 @@ Service throws `AppError(code, message)` → `defineRoute` catches → `fail()` 
 |---|---|---|---|
 | dev | http://localhost:3000 | Supabase project `open-drive-dev` | `.env.local` |
 | preview/staging | Vercel preview URLs | Supabase branch or `open-drive-staging` | noindex (always) |
-| production | `https://<domain>` (NEXT_PUBLIC_APP_URL) | Supabase `open-drive-prod` (ap-south-1) | Vercel Pro, crons on |
+| production | `https://<domain>` (NEXT_PUBLIC_APP_URL) | Supabase `open-drive-prod` (ap-south-1) | Vercel Hobby, 2 daily crons |
 
-Variables (all in `.env.example`, validated in `src/env.ts`): `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `DATABASE_URL`, `DATABASE_URL_DIRECT` (migrations, port 5432), `ENCRYPTION_KEY`, `CRON_SECRET`, `OWNER_EMAILS` (comma-separated), `NEXT_PUBLIC_APP_URL`, `API_KEY_PEPPER`, `DOWNLOAD_SIGNING_KEY`. Secrets live only in Vercel env and `.env.local`.
+Variables (all in `.env.example`, validated in `src/env.ts`): `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `DATABASE_URL`, `DATABASE_URL_DIRECT` (migrations, port 5432), `ENCRYPTION_KEY`, `CRON_SECRET`, `OWNER_EMAILS` (comma-separated), `CONTACT_EMAIL` (optional, empty = not set), `NEXT_PUBLIC_APP_URL`, `API_KEY_PEPPER`, `DOWNLOAD_SIGNING_KEY`. Secrets live only in Vercel env and `.env.local`.
 
 Vercel settings: Fluid compute on; `/d/[token]/[filename]` `maxDuration = 800`; Firewall → custom rule "bypass challenge for path starts with `/d/`" (Meta's `facebookexternalhit` must never get a challenge); Attack Challenge Mode, if switched on, must keep that bypass.
 

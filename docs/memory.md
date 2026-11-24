@@ -4,6 +4,11 @@ Newest entries on top. Add a line the same day you learn something.
 
 ## Decisions
 
+- 2026-11-24 · OD-136 D1 · Not doing: per-IP sign-up limit, per-link password-guess cap, "/d download link needs edit rights", "API responses no-store" · why: personal app, small group · by: owner
+- 2026-11-24 · OD-136 D2 · No email verification; Google sign-in is the trusted way in, email + password is a small convenience login; people set or change their own password in Settings · by: owner
+- 2026-11-24 · OD-136 D3 · Files stay in Google Drive; the app is an installable web app and cannot appear in Windows File Explorer like OneDrive (Windows allows that only for native sync apps); parked: Google Drive for desktop or a WebDAV endpoint later · by: owner
+- 2026-11-24 · OD-136 D4 · Forgotten password: the owner, or the admin of a team the person is in, sets a temporary password from the Team screen; or the person signs in with Google (last 15 minutes) and sets a new one in Settings without the old one; both end the person's other sessions · by: owner
+
 - 2026-11-16 · Only owner address: sharmasaurabh2604@gmail.com (the second address was removed from OWNER_EMAILS). An account already promoted stays owner until changed in the database — the API never demotes the owner · by: owner
 - 2026-11-16 · Speed: per-user access data cached 10 s per instance (`userAccessMemo`, cleared by `forgetUser`); rename/move/new-folder/trash write change events and audit rows after the response (`defer.ts`); listings load scope, Drive and folder in parallel and skip the parent lookup; /me, drives and dashboard queries run in parallel; daily cleanup cron also keeps the Supabase free project awake · by: owner
 
@@ -35,6 +40,12 @@ Newest entries on top. Add a line the same day you learn something.
 - 2026-11-09 · Docs moved to the SOP file set; old PRD/ARCHITECTURE/DESIGN/RULES/IMPLEMENTATION_PLAN/PROMPTS removed (in git history) · by: CTO
 
 ## Known issues and gotchas
+
+- 2026-11-24 · OD-136 audit results: static checks green (run with 4 test workers); CTO audit and network audit both REQUEST CHANGES, fixed, then APPROVED; Lighthouse before: performance 89–99, accessibility 94–100, LCP 2.8–3.3 s on /drive, /team, /settings. Lighthouse after: see task.md. Plan: `docs/plan-od136-audit-fixes.md`
+- Gotcha · Node `BlockList` with an IPv6 `::ffff:0:0/96` subnet also matches every IPv4 address, so that rule blocked all IPv4; unwrap hex-form IPv4-mapped addresses and fail closed instead (`ssrf.ts`)
+- Gotcha · The WHATWG URL parser throws on IPv6 zone ids (`fe80::1%eth0`); treat the throw as "blocked", never as "allowed"
+- Gotcha · `docx-preview` builds `<style>` elements from unescaped document strings, so a crafted .docx could restyle the app; `sanitizeRenderedDom` removes `<style>` blocks
+- Gotcha · vitest needs `maxWorkers: 4` (each PGlite worker holds its own in-memory Postgres; unlimited workers ran out of memory)
 
 - 2026-11-10 · Restoring the saved query cache in `Providers` caused React hydration error #418: the shell hydrates later inside its Suspense boundary and rendered restored data the server never sent · fix: restore in `ExplorerShell` (inside the boundary) with useLayoutEffect · found in the browser on the production build
 - Gotcha · Viewer file URLs carry `v` (Drive version) and `u` (user id) so the browser may cache them; never make the plain content URL cacheable (another person on the same browser would get the cached bytes without an access check)

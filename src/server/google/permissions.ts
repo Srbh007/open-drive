@@ -1,3 +1,4 @@
+// Purpose: adds a writer permission on a Google file so a person can open it in Google's editor.
 import 'server-only'
 import { getAccessToken } from '@/server/google/tokens'
 
