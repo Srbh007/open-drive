@@ -96,6 +96,8 @@ function useHoverPrefetch(itemById: Map<string, FileItem>, sort: { key: FileSort
   }, [itemById, prefetchFolder, sort, userId, clearPending])
 }
 
+const INITIAL_RECT = { width: 0, height: 720 }
+
 /** Width-aware layout for the current view; also returns the scroll element ref used by the virtualiser. */
 function useGridLayout(view: ViewMode) {
   const narrow = useMediaQuery(NARROW_QUERY)
@@ -137,7 +139,10 @@ export function ItemsView(props: ItemsViewProps) {
   const cutIds = React.useMemo(() => new Set(clipboard?.mode === "cut" ? clipboard.ids : []), [clipboard])
   const focusId = selection.focus && order.includes(selection.focus) ? selection.focus : order[0] ?? null
 
-  const virtualizer = useVirtualizer({ count: rows, getScrollElement: () => scrollRef.current, estimateSize: () => layout.cellH + 4, overscan: 8 }) // extra rows keep thumbnails ready while scrolling
+  // One-column layouts (details, narrow tiles) get a starting size, so the first rows are in the server HTML of prefetched pages (Home's
+  // Recent list was LCP only after JS ran); grids keep 0 because their column count needs the measured width (no shift).
+  const initialRect = layout.cellW === 0 ? INITIAL_RECT : undefined
+  const virtualizer = useVirtualizer({ count: rows, getScrollElement: () => scrollRef.current, estimateSize: () => layout.cellH + 4, overscan: 8, initialRect }) // extra rows keep thumbnails ready while scrolling
   React.useEffect(() => virtualizer.measure(), [layout.cellH, columns, virtualizer])
   const virtualRows = virtualizer.getVirtualItems()
   const lastRow = virtualRows.at(-1)?.index ?? -1

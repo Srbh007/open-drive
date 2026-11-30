@@ -46,6 +46,7 @@ Newest entries on top. Add a line the same day you learn something.
 
 ## Known issues and gotchas
 
+- 2026-12-01 · **Dates in server-rendered lists:** `formatDate` uses the runtime's time zone, so on pages prefetched on the server (Home, custom folders) print dates only after hydration (`LocalDate` in ItemCell.tsx, `useSyncExternalStore` flag). Printing them in the first HTML mismatches the viewer's zone (React #418).
 - 2026-11-30 · /custom/<id> CLS 0.164: `use-place` called `useQuery({ enabled:false })` for the folder detail, creating an empty cache entry before the page's HydrationBoundary; TanStack only hydrates NEW queries during render (existing ones in an effect), so the header appeared after hydration · fix: read with `qc.getQueryData` via `useSyncExternalStore`, subscribed through `notifyManager.batchCalls` · checked: Lighthouse CLS 0
 - Gotcha · never create a placeholder query (enabled:false) for data a page prefetches into a HydrationBoundary below it
 

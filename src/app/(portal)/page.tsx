@@ -1,42 +1,29 @@
-'use client';
-// Purpose: Home — Drives at a glance and recently modified files (Windows "Home": quick access + recent).
+// Purpose: Home "/" — prefetches the dashboard on the server (same data as GET /dashboard, same ['dashboard'] query
+// key as the client) so the Drive tiles and Recent files are in the first HTML (LCP was a Recent row painted only after
+// a client fetch), then renders the client Home body. No Suspense around it (docs/memory.md 2026-11-24).
+import { QueryClient, dehydrate, HydrationBoundary } from "@tanstack/react-query"
+import { getPageSession } from "@/server/page-session"
+import { dashboardFor } from "@/server/services/drives"
+import { HomeClient } from "./home-client"
 
-import { useQuery } from '@tanstack/react-query';
-import { api } from '@/lib/api-client';
-import { API } from '@/lib/api-routes';
-import type { DashboardData } from '@/lib/types';
-import { DiskTile } from '@/components/explorer/ThisPcView';
-import { FileCollection } from '@/components/explorer/FileCollection';
-import { useDrives } from '@/components/explorer/use-explorer-data';
+/** Any failure (signed out, database down) just means no prefetch: the client fetches the dashboard as before. */
+async function prefetchHomeData(): Promise<QueryClient> {
+  const qc = new QueryClient()
+  try {
+    const { user } = await getPageSession() // same lookup as the portal layout (React cache)
+    const dashboard = await dashboardFor(user)
+    qc.setQueryData(["dashboard"], JSON.parse(JSON.stringify(dashboard)) as unknown) // plain JSON of the service result, as the API returns it
+  } catch {
+    // Render without prefetched data.
+  }
+  return qc
+}
 
-export default function HomePage() {
-  const { data, isLoading, isError, refetch } = useQuery<DashboardData>({
-    queryKey: ['dashboard'],
-    queryFn: () => api.get<DashboardData>(API.dashboard),
-  });
-  const drives = useDrives();
-
+export default async function HomePage() {
+  const queryClient = await prefetchHomeData()
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <section className="shrink-0 border-b border-border p-4">
-        <h2 className="mb-2 text-sm font-semibold text-muted-foreground">Drives</h2>
-        <div className="grid max-h-56 grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-2 overflow-y-auto">
-          {/* One placeholder per known Drive (from the saved Drive list), the same height as a Drive tile, so the
-              Recent list below does not jump when the tiles arrive. */}
-          {isLoading && Array.from({ length: Math.max(1, drives.data?.length ?? 1) }, (_, i) => <div key={i} className="h-20 animate-pulse rounded-md bg-muted" aria-busy="true" />)}
-          {data?.drives.map((d) => <DiskTile key={d.id} drive={d} />)}
-        </div>
-      </section>
-      <h2 className="px-4 pt-3 text-sm font-semibold text-muted-foreground">Recent</h2>
-      <FileCollection
-        items={data?.recentFiles ?? []}
-        view="details"
-        label="Recent files"
-        isLoading={isLoading}
-        isError={isError}
-        onRetry={() => void refetch()}
-        empty="No recent files."
-      />
-    </div>
-  );
+    <HydrationBoundary state={dehydrate(queryClient)}>
+      <HomeClient />
+    </HydrationBoundary>
+  )
 }

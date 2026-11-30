@@ -150,7 +150,7 @@ function CellBody(props: CellProps) {
         <ItemThumb item={item} size={16} thumb="s" />
         <Name {...props} className="truncate text-foreground" />
       </div>
-      <span className="hidden truncate text-muted-foreground sm:block">{formatDate(item.modifiedAt)}</span>
+      <span className="hidden truncate text-muted-foreground sm:block"><LocalDate value={item.modifiedAt} /></span>
       <span className="hidden truncate text-muted-foreground lg:block">{typeLabel(item.mimeType, item.name, item.isFolder)}</span>
       <span className="truncate text-right text-muted-foreground">{sizeText(item)}</span>
       <span className="hidden min-w-0 items-center gap-1.5 text-muted-foreground lg:flex">
@@ -159,6 +159,16 @@ function CellBody(props: CellProps) {
       </span>
     </div>
   )
+}
+
+const noopSubscribe = () => () => {}
+/** Date in the viewer's time zone, rendered only after hydration: the server's zone differs, so printing it in the first HTML
+ * would cause a hydration mismatch on server-prefetched pages (Home, custom folders). */
+function LocalDate({ value }: { value: Date | string | null }) {
+  const hydrated = React.useSyncExternalStore(noopSubscribe, () => true, () => false)
+  const d = value ? new Date(value) : null
+  const iso = d && !isNaN(d.getTime()) ? d.toISOString() : undefined
+  return <time dateTime={iso} suppressHydrationWarning>{hydrated ? formatDate(value) : ""}</time>
 }
 
 /** Memoised so a selection change re-renders only the cells whose state changed (performance.md #8). */
