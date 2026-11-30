@@ -43,6 +43,13 @@
       "when": 1794739418206,
       "tag": "0005_session_version",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796048458006,
+      "tag": "0006_smart_storage",
+      "breakpoints": true
     }
   ]
 }

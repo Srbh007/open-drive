@@ -1,5 +1,6 @@
 "use client"
-// Purpose: Settings → General — link defaults and connected Drives (admin).
+// Purpose: Settings → General — link defaults and connected Drives (admin), each Drive's free space and its
+// "use for automatic uploads" switch (OD-137 D4).
 import { useState, useEffect } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { SettingsFrame } from "@/components/settings/SettingsFrame"
@@ -7,10 +8,12 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { PoolSwitch } from "@/components/custom-folders/PoolSwitch"
 import { toast } from "sonner"
 import { api, errorMessage } from "@/lib/api-client"
 import { API } from "@/lib/api-routes"
 import { driveColor } from "@/lib/drive-color"
+import { formatBytes } from "@/lib/format"
 import { MSG } from "@/lib/messages"
 import { isOwnerRole, queryKeys, useDrives, useMe } from "@/components/explorer/use-explorer-data"
 import { PasswordForm } from "@/components/settings/PasswordForm"
@@ -152,6 +155,7 @@ export default function SettingsPage() {
                 <TableRow>
                   <TableHead>Label</TableHead>
                   <TableHead>Storage</TableHead>
+                  <TableHead title={MSG.poolSwitchHint}>{MSG.poolSwitch}</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -169,6 +173,12 @@ export default function SettingsPage() {
                       ) : (
                         `${(drive.quotaUsed / 1e9).toFixed(1)} GB`
                       )}
+                      {drive.quotaTotal !== null && (
+                        <span className="block text-xs text-muted-foreground">{MSG.freeSpace(formatBytes(Math.max(0, drive.quotaTotal - drive.quotaUsed)))}</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <PoolSwitch drive={drive} />
                     </TableCell>
                     <TableCell>
                       {drive.status === 'reconnect' ? (
@@ -187,7 +197,7 @@ export default function SettingsPage() {
                 ))}
                 {drives.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={4} className="text-center text-muted-foreground py-4">No drives connected</TableCell>
+                    <TableCell colSpan={5} className="text-center text-muted-foreground py-4">{MSG.noDrivesConnected}</TableCell>
                   </TableRow>
                 )}
               </TableBody>

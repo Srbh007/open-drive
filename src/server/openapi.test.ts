@@ -8,7 +8,7 @@ import spec from '../../docs/openapi.json'
 const APP = path.resolve(__dirname, '../app')
 
 function routeFile(apiPath: string): string {
-  const segments = apiPath.split('/').filter(Boolean).map((s) => s.replace(/^\{(token|filename|userId)\}$/, '[$1]').replace(/^\{[a-zA-Z]+\}$/, '[id]'))
+  const segments = apiPath.split('/').filter(Boolean).map((s) => s.replace(/^\{(token|filename|userId|placementId)\}$/, '[$1]').replace(/^\{[a-zA-Z]+\}$/, '[id]'))
   if (segments[0] === 'd') return path.join(APP, 'd', '[token]', '[filename]', 'route.ts')
   return path.join(APP, ...segments, 'route.ts')
 }

@@ -20,8 +20,12 @@ import { toFileItems } from '@/server/services/items'
 export const DRIVE_COLOR_COUNT = 8
 
 export const UpdateDriveSchema = z
-  .object({ label: z.string().trim().min(1).max(80).optional(), color: z.number().int().min(1).max(DRIVE_COLOR_COUNT).optional() })
-  .refine((v) => v.label !== undefined || v.color !== undefined, 'Nothing to update')
+  .object({
+    label: z.string().trim().min(1).max(80).optional(),
+    color: z.number().int().min(1).max(DRIVE_COLOR_COUNT).optional(),
+    inPool: z.boolean().optional(), // OD-137: take automatic uploads
+  })
+  .refine((v) => v.label !== undefined || v.color !== undefined || v.inPool !== undefined, 'Nothing to update')
 
 const PUBLIC_COLUMNS = {
   id: driveAccounts.id,
@@ -33,6 +37,7 @@ const PUBLIC_COLUMNS = {
   quotaTotal: driveAccounts.quotaTotal,
   lastSyncedAt: driveAccounts.lastSyncedAt,
   syncStatus: syncState.status,
+  inPool: driveAccounts.inPool,
 }
 
 /**
@@ -67,7 +72,7 @@ export async function updateDrive(actor: UserRow, id: string, input: z.infer<typ
   await assertDriveManager(actor, id)
   const rows = await db
     .update(driveAccounts)
-    .set({ ...(input.label ? { label: input.label } : {}), ...(input.color ? { color: `drive-${input.color}` } : {}) })
+    .set({ ...(input.label ? { label: input.label } : {}), ...(input.color ? { color: `drive-${input.color}` } : {}), ...(input.inPool !== undefined ? { inPool: input.inPool } : {}) })
     .where(eq(driveAccounts.id, id))
     .returning({ id: driveAccounts.id })
   if (rows.length === 0) throw new AppError('NOT_FOUND', 'Drive not found')

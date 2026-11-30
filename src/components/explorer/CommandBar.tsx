@@ -11,6 +11,8 @@ import { CLIPBOARD_BUTTONS, COMMAND_ITEMS, MORE_MENU, NEW_MENU, SHARE_MENU } fro
 import type { CommandId } from "./commands"
 import { useExplorer } from "./explorer-context"
 import { useExplorerStore, VIEW_MODES } from "./store"
+import { useFolderChain } from "./use-explorer-data"
+import { selectedFolderZip, ZipMenuItem } from "@/components/custom-folders/ZipMenuItem"
 import { VIEW_LABELS } from "./views/layout"
 
 const MENU_CLASS = "w-60 shadow-menu"
@@ -105,6 +107,15 @@ export function ViewMenuItems() {
   )
 }
 
+/** ZIP of the one selected folder, else of the open folder (not a Drive root or search results) — OD-137 D7. */
+function ZipCommand() {
+  const { selected, location } = useExplorer()
+  const { data: path } = useFolderChain(location.folderId)
+  const current = path?.crumbs.at(-1)
+  const here = location.folderId && !location.query && current?.id === location.folderId ? { kind: "folder" as const, id: current.id, name: current.name } : null
+  return <ZipMenuItem target={selectedFolderZip(selected) ?? (selected.length === 0 ? here : null)} />
+}
+
 export function CommandBar() {
   const detailsOpen = useExplorerStore((s) => s.detailsOpen)
   const toggleDetails = useExplorerStore((s) => s.toggleDetails)
@@ -134,6 +145,7 @@ export function CommandBar() {
           <DropdownMenuSeparator />
         </div>
         <CommandMenuItems ids={MORE_MENU} />
+        <ZipCommand />
       </Menu>
       <button
         type="button"

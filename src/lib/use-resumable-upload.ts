@@ -13,7 +13,14 @@ export type UploadState = {
   imageLink?: string
   rawLink?: string
   fileId?: string
+  /** OD-137: the Drive an automatic upload was planned onto, shown as "→ Drive". */
+  destination?: string
 }
+
+/** One file of an automatic (planned) upload: where the server placed it and the plan it belongs to. */
+export type PlannedUpload = { file: File; driveAccountId: string; folderId: string | null; placementId: string; destination: string }
+
+type QueueItem = { file: File; title: string; driveAccountId: string; folderId?: string; placementId?: string }
 
 type ChunkInfo = {
   start: number
@@ -34,6 +41,9 @@ function isAbort(err: unknown) {
   return err instanceof Error && err.name === 'AbortError'
 }
 
+/** A chunk error retrying cannot fix (a 4xx other than 408/429). */
+class FatalUploadError extends Error {}
+
 async function uploadChunk(url: string, chunk: ChunkInfo, totalSize: number, signal: AbortSignal): Promise<Response> {
   let delay = 1000
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -46,10 +56,10 @@ async function uploadChunk(url: string, chunk: ChunkInfo, totalSize: number, sig
       })
       if (res.ok || res.status === 308) return res
       if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-        throw new Error(`Upload failed with status ${res.status}`)
+        throw new FatalUploadError(`Upload failed with status ${res.status}`)
       }
     } catch (err) {
-      if (isAbort(err)) throw err
+      if (isAbort(err) || err instanceof FatalUploadError) throw err
     }
     await sleep(delay)
     delay *= 2
@@ -88,11 +98,14 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
   const [uploads, setUploads] = useState<UploadState[]>([])
   // Files and titles live in refs so the queue never reads stale React state.
   // Each file keeps the Drive/folder it was added for, so navigating away mid-queue never redirects it.
-  const items = useRef(new Map<string, { file: File; title: string; driveAccountId: string; folderId?: string }>())
+  const items = useRef(new Map<string, QueueItem>())
   const sessionUrls = useRef(new Map<string, string>())
   const activeUploads = useRef(new Set<string>())
   const queue = useRef<string[]>([])
   const abortControllers = useRef(new Map<string, AbortController>())
+  const doneIds = useRef(new Set<string>())
+  // OD-137: queued/running upload ids per plan; at 0 the plan's held space is freed (O(1) per settled file).
+  const placements = useRef(new Map<string, Set<string>>())
   const target = useRef({ driveAccountId, folderId })
   target.current = { driveAccountId, folderId }
 
@@ -104,7 +117,7 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
     async (id: string) => {
       const item = items.current.get(id)
       if (!item) return
-      const { file, driveAccountId: itemDrive, folderId: itemFolder } = item
+      const { file, driveAccountId: itemDrive, folderId: itemFolder, placementId } = item
       const controller = new AbortController()
       abortControllers.current.set(id, controller)
       patch(id, { status: 'uploading' })
@@ -140,8 +153,11 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
           driveAccountId: itemDrive,
           providerFileId,
           title: items.current.get(id)?.title,
+          // OD-137: lets the server release the space it held for this file (it uses Google's size).
+          ...(placementId ? { placementId } : {}),
         })
         sessionUrls.current.delete(id)
+        doneIds.current.add(id)
         patch(id, {
           status: 'success',
           progress: 100,
@@ -160,26 +176,39 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
     [patch],
   )
 
+  /** One file of a plan is done, failed or cancelled; the last one frees the plan's remaining held space (a later retry still uploads). */
+  const settle = useCallback((id: string, placementId: string | undefined) => {
+    if (!placementId) return
+    const pending = placements.current.get(placementId)
+    if (!pending || !pending.delete(id) || pending.size > 0) return
+    placements.current.delete(placementId)
+    api.del<{ released: number }>(API.uploadPlanCancel(placementId)).catch(() => {
+      // Best effort: the server also expires held space after 24 h.
+    })
+  }, [])
+
   const pump = useCallback(() => {
     while (activeUploads.current.size < MAX_CONCURRENT && queue.current.length > 0) {
       const id = queue.current.shift()
       if (!id || !items.current.has(id)) continue
       activeUploads.current.add(id)
+      const placementId = items.current.get(id)?.placementId
       void runOne(id).finally(() => {
         activeUploads.current.delete(id)
+        settle(id, placementId)
         pump()
       })
     }
-  }, [runOne])
+  }, [runOne, settle])
 
-  const addUploads = useCallback(
-    (files: File[], folderOverride?: string) => {
-      const { driveAccountId: drive, folderId: folder } = target.current
-      const added: UploadState[] = files.map((file) => {
+  const enqueue = useCallback(
+    (entries: { item: Omit<QueueItem, 'title'>; destination?: string }[]) => {
+      const added: UploadState[] = entries.map(({ item, destination }) => {
         const id = crypto.randomUUID()
-        const title = file.name.replace(/\.[^/.]+$/, '')
-        items.current.set(id, { file, title, driveAccountId: drive, folderId: folderOverride ?? folder })
-        return { id, file, title, progress: 0, status: 'pending' }
+        const title = item.file.name.replace(/\.[^/.]+$/, '')
+        items.current.set(id, { ...item, title })
+        if (item.placementId) placements.current.get(item.placementId)?.add(id)
+        return { id, file: item.file, title, progress: 0, status: 'pending', destination }
       })
       setUploads((prev) => [...prev, ...added])
       queue.current.push(...added.map((u) => u.id))
@@ -188,9 +217,34 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
     [pump],
   )
 
+  const addUploads = useCallback(
+    (files: File[], folderOverride?: string) => {
+      const { driveAccountId: drive, folderId: folder } = target.current
+      enqueue(files.map((file) => ({ item: { file, driveAccountId: drive, folderId: folderOverride ?? folder } })))
+    },
+    [enqueue],
+  )
+
+  /** OD-137: each file goes to the Drive and folder the upload plan chose for it. */
+  const addPlannedUploads = useCallback(
+    (planned: PlannedUpload[]) => {
+      for (const p of planned) if (!placements.current.has(p.placementId)) placements.current.set(p.placementId, new Set())
+      enqueue(
+        planned.map((p) => ({
+          item: { file: p.file, driveAccountId: p.driveAccountId, folderId: p.folderId ?? undefined, placementId: p.placementId },
+          destination: p.destination,
+        })),
+      )
+    },
+    [enqueue],
+  )
+
   const retryUpload = useCallback(
     (id: string) => {
-      if (!items.current.has(id)) return
+      const item = items.current.get(id)
+      if (!item) return
+      // Still holding space for this plan (other files pending): count this file again.
+      if (item.placementId) placements.current.get(item.placementId)?.add(id)
       patch(id, { status: 'pending', error: undefined })
       queue.current.push(id)
       pump()
@@ -199,12 +253,27 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
   )
 
   const cancelUpload = useCallback((id: string) => {
+    const placementId = items.current.get(id)?.placementId
     queue.current = queue.current.filter((qid) => qid !== id)
     abortControllers.current.get(id)?.abort()
     items.current.delete(id)
     sessionUrls.current.delete(id)
     setUploads((prev) => prev.filter((u) => u.id !== id))
-  }, [])
+    settle(id, placementId)
+  }, [settle])
+
+  /** Stops every queued and running upload that has not finished; finished rows stay. */
+  const cancelAll = useCallback(() => {
+    queue.current = []
+    for (const id of [...items.current.keys()]) {
+      if (doneIds.current.has(id)) continue
+      settle(id, items.current.get(id)?.placementId)
+      abortControllers.current.get(id)?.abort()
+      items.current.delete(id)
+      sessionUrls.current.delete(id)
+    }
+    setUploads((prev) => prev.filter((u) => doneIds.current.has(u.id)))
+  }, [settle])
 
   const updateTitle = useCallback(
     (id: string, title: string) => {
@@ -215,5 +284,5 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
     [patch],
   )
 
-  return { uploads, addUploads, retryUpload, cancelUpload, updateTitle }
+  return { uploads, addUploads, addPlannedUploads, retryUpload, cancelUpload, cancelAll, updateTitle }
 }

@@ -1,6 +1,6 @@
 // Purpose: Drizzle schema for the Open Drive index, access control, API keys, events and webhooks (docs/architecture.md §4).
 import { sql } from "drizzle-orm";
-import { pgTable, pgEnum, uuid, text, boolean, integer, bigint, bigserial, jsonb, timestamp, primaryKey, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, pgEnum, uuid, text, boolean, integer, bigint, bigserial, jsonb, timestamp, primaryKey, index, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 export const userStatus = pgEnum("user_status", ["pending", "approved", "suspended"]);
 export const userRole = pgEnum("user_role", ["user", "admin", "owner"]);
@@ -34,6 +34,8 @@ export const driveAccounts = pgTable("drive_accounts", {
   status: text("status").notNull().default("active"),
   lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
   createdBy: uuid("created_by").references(() => users.id),
+  // OD-137: false keeps this Drive out of automatic upload placement (round robin).
+  inPool: boolean("in_pool").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex().on(t.googleSub), index().on(t.createdBy)]);
 
@@ -270,3 +272,31 @@ export const userFavorites = pgTable("user_favorites", {
   fileId: uuid("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.userId, t.fileId] }), index().on(t.fileId)]);
+
+// OD-137 smart storage (docs/plan-od137-smart-storage.md): a custom folder is one folder in Open Drive whose files are
+// spread over several Drives; each Drive that holds part of it has a real folder recorded in custom_folder_parts.
+export const customFolders = pgTable("custom_folders", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  // Parent custom folder (null = top level); removing a folder removes its whole subtree. AnyPgColumn: self-reference.
+  parentId: uuid("parent_id").references((): AnyPgColumn => customFolders.id, { onDelete: "cascade" }),
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index().on(t.createdBy, t.parentId)]);
+
+export const customFolderParts = pgTable("custom_folder_parts", {
+  customFolderId: uuid("custom_folder_id").notNull().references(() => customFolders.id, { onDelete: "cascade" }),
+  driveAccountId: uuid("drive_account_id").notNull().references(() => driveAccounts.id, { onDelete: "cascade" }),
+  folderId: uuid("folder_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+}, (t) => [primaryKey({ columns: [t.customFolderId, t.driveAccountId] }), index().on(t.folderId)]);
+
+// Space held on a Drive by an upload plan until its files finish (or the row expires), so parallel uploads
+// never count the same free bytes twice.
+export const uploadReservations = pgTable("upload_reservations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  placementId: uuid("placement_id").notNull(),
+  driveAccountId: uuid("drive_account_id").notNull().references(() => driveAccounts.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  bytes: bigint("bytes", { mode: "number" }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (t) => [uniqueIndex().on(t.placementId, t.driveAccountId), index().on(t.driveAccountId, t.expiresAt)]);

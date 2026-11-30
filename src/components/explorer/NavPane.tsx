@@ -1,6 +1,6 @@
 "use client"
 // Purpose: navigation pane — Home, Gallery, pinned places, This PC (Drives as disks with storage and folder tree),
-// Team/Settings for admins. ≤ 1024 px it becomes a slide-over drawer (design.md §4).
+// Custom folders (OD-137), Team/Settings for admins. ≤ 1024 px it becomes a slide-over drawer (design.md §4).
 import * as React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
@@ -11,6 +11,7 @@ import { DiskItem } from "./NavTree"
 import { useExplorerStore } from "./store"
 import { isAdminRole, useDrives, useMe } from "./use-explorer-data"
 import { ProfileMenu } from "./ProfileMenu"
+import { NavCustomFolders } from "@/components/custom-folders/NavCustomFolders"
 import type { ExplorerLocation } from "./location"
 
 type NavLink = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; pinned?: boolean; admin?: boolean }
@@ -98,6 +99,8 @@ export function NavPane({ location }: { location: ExplorerLocation }) {
         <ul className="mt-1">{PINNED.map((l) => <LinkRow key={l.href} link={l} pathname={pathname} />)}</ul>
         <hr className="my-2 border-border" />
         <ThisPc location={location} pathname={pathname} />
+        <hr className="my-2 border-border" />
+        <NavCustomFolders pathname={pathname} />
         <hr className="my-2 border-border" />
         <ul>{ADMIN.filter((l) => !l.admin || admin).map((l) => <LinkRow key={l.href} link={l} pathname={pathname} />)}</ul>
         <div className="mt-auto border-t border-border pt-2">

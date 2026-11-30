@@ -1,44 +1,53 @@
 "use client"
-// Purpose: bulk upload page — drop zone, Drive picker (Drives you can edit), progress rows with links.
+// Purpose: bulk upload page — automatic project / custom-folder uploads (OD-137) or a chosen Drive, with progress rows and links.
 import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { UploadCloud, Link2, Image as ImageIcon, Trash2, XCircle, CheckCircle2, RotateCcw, Copy, FileDown } from "lucide-react"
+import { UploadCloud, Copy, XCircle, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useResumableUpload, UploadState } from "@/lib/use-resumable-upload"
+import { useResumableUpload } from "@/lib/use-resumable-upload"
 import { toast } from "sonner"
-import { DriveSummary } from "@/lib/types"
-import { api, errorMessage } from "@/lib/api-client"
+import { DriveSummary, StoragePool } from "@/lib/types"
+import { api } from "@/lib/api-client"
 import { API } from "@/lib/api-routes"
-import { RAW_LINK_COPIED } from "@/lib/share-link"
 import { MSG } from "@/lib/messages"
+import { AutoUploadPanel } from "@/components/upload/AutoUploadPanel"
+import { CustomFolderPicker, PoolFreeSpace, UploadModePicker, type UploadChoice } from "@/components/upload/UploadModePicker"
+import { copyText } from "@/components/upload/UploadRow"
+import { UploadList } from "@/components/upload/UploadList"
+import { customFolderKeys } from "@/components/custom-folders/keys"
+
+const STORAGE_POOL_KEY = ["storage-pool"] as const
 
 function fetchDrives(): Promise<DriveSummary[]> {
   return api.get<DriveSummary[]>(API.drives)
 }
 
-/** Clipboard writes can be refused (permissions, insecure context); report instead of throwing. */
-async function copyText(text: string, success: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.success(success)
-  } catch {
-    toast.error("Couldn't copy to the clipboard. Copy the link from the row instead.")
-  }
-}
-
 export default function UploadPage() {
   const [selectedDriveId, setSelectedDriveId] = React.useState<string | undefined>()
   const [isDragging, setIsDragging] = React.useState(false)
-  
+  const [choice, setChoice] = React.useState<UploadChoice | null>(null)
+  const [customFolderId, setCustomFolderId] = React.useState<string | undefined>()
+
   const { data: allDrives = [] } = useQuery({
     queryKey: ['drives'],
     queryFn: fetchDrives,
   })
+  const { data: pool, isError: isPoolError, refetch: refetchPool } = useQuery({
+    queryKey: STORAGE_POOL_KEY,
+    queryFn: () => api.get<StoragePool>(API.storagePool),
+  })
   // Only Drives the server says you can edit; uploading elsewhere would fail with 403.
   const drives = React.useMemo(() => allDrives.filter((d) => d.canEdit), [allDrives])
+  // Automatic placement only helps with 2+ pool Drives. The default is fixed once, when the pool first loads,
+  // so a later refetch never flips the screen under the person.
+  React.useEffect(() => {
+    if (choice !== null) return
+    if (pool) setChoice(pool.drives.length >= 2 ? "whole" : "manual")
+    else if (isPoolError) setChoice("manual")
+  }, [choice, pool, isPoolError])
+  const mode = choice
 
   React.useEffect(() => {
     if (drives.length > 0 && !selectedDriveId) {
@@ -46,21 +55,32 @@ export default function UploadPage() {
     }
   }, [drives, selectedDriveId])
 
-  const { uploads, addUploads, updateTitle, retryUpload, cancelUpload } = useResumableUpload(selectedDriveId || "")
+  const { uploads, addUploads, addPlannedUploads, updateTitle, retryUpload, cancelUpload, cancelAll } = useResumableUpload(selectedDriveId || "")
 
-  // New files must appear in the Explorer, Home and Gallery without waiting for the cache to expire.
+  // New files must appear in the Explorer, Home, Gallery and custom folders without waiting for the cache to expire.
   const qc = useQueryClient()
   const doneCount = uploads.filter((u) => u.status === 'success').length
+  const isBusy = uploads.some((u) => u.status === 'pending' || u.status === 'uploading')
+  const refreshedAt = React.useRef(0)
+  // Once per batch (when the queue empties), not once per file: a 2,000-file project would refetch 2,000 times.
   React.useEffect(() => {
-    if (doneCount === 0) return
-    for (const key of [['items'], ['dashboard'], ['gallery'], ['links'], ['drives']]) void qc.invalidateQueries({ queryKey: key })
-  }, [doneCount, qc])
+    // Deleting a finished row lowers doneCount; follow it down so the next finished batch still refreshes.
+    refreshedAt.current = Math.min(refreshedAt.current, doneCount)
+    if (isBusy || doneCount <= refreshedAt.current) return
+    refreshedAt.current = doneCount
+    for (const key of [['items'], ['dashboard'], ['gallery'], ['links'], ['drives'], customFolderKeys.all, STORAGE_POOL_KEY]) void qc.invalidateQueries({ queryKey: key })
+  }, [isBusy, doneCount, qc])
+
+  const unfinished = uploads.filter((u) => u.status !== 'success')
+  const totalSize = uploads.reduce((sum, u) => sum + u.file.size, 0)
+  const sentSize = uploads.reduce((sum, u) => sum + (u.file.size * u.progress) / 100, 0)
+  const overall = totalSize > 0 ? Math.round((sentSize / totalSize) * 100) : 0
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault()
     setIsDragging(false)
     if (!selectedDriveId) {
-      toast.error("Please select a drive first")
+      toast.error(MSG.uploadPickDriveFirst)
       return
     }
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -70,7 +90,7 @@ export default function UploadPage() {
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!selectedDriveId) {
-      toast.error("Please select a drive first")
+      toast.error(MSG.uploadPickDriveFirst)
       return
     }
     if (e.target.files && e.target.files.length > 0) {
@@ -82,200 +102,97 @@ export default function UploadPage() {
   const copyAllImageLinks = async () => {
     const links = uploads.map(u => u.imageLink).filter((l): l is string => Boolean(l))
     if (links.length === 0) {
-      toast.error("No image links available")
+      toast.error(MSG.uploadNoImageLinks)
       return
     }
-    await copyText(links.join('\n'), `${links.length} image links copied to clipboard`)
+    await copyText(links.join('\n'), MSG.uploadImageLinksCopied(links.length))
   }
 
   return (
     <div className="p-6 max-w-6xl mx-auto flex flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Upload Files</h1>
-        <div className="flex items-center gap-4">
-          <span className="text-sm font-medium">Destination:</span>
-          <Select value={selectedDriveId} onValueChange={(val: string | null) => { if (val) setSelectedDriveId(val) }}>
-            <SelectTrigger className="w-[200px]" aria-label={MSG.uploadDestinationLabel}>
-              <SelectValue placeholder="Select a Drive" />
-            </SelectTrigger>
-            <SelectContent>
-              {drives.map(drive => (
-                <SelectItem key={drive.id} value={drive.id}>{drive.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold">{MSG.uploadPageTitle}</h1>
+        {mode === "manual" && (
+          <div className="flex items-center gap-4">
+            <span className="text-sm font-medium">{MSG.uploadDestination}</span>
+            <Select value={selectedDriveId} onValueChange={(val: string | null) => { if (val) setSelectedDriveId(val) }}>
+              <SelectTrigger className="w-[200px]" aria-label={MSG.uploadDestinationLabel}>
+                <SelectValue placeholder={MSG.uploadSelectDrive} />
+              </SelectTrigger>
+              <SelectContent>
+                {drives.map(drive => (
+                  <SelectItem key={drive.id} value={drive.id}>{drive.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
       </div>
 
-      <div
-        className={`border-2 border-dashed rounded-xl p-12 text-center transition-colors ${
-          isDragging ? 'border-primary bg-primary/10' : 'border-border bg-card hover:bg-muted'
-        }`}
-        onDragOver={(e) => { e.preventDefault(); setIsDragging(true) }}
-        onDragLeave={(e) => { e.preventDefault(); setIsDragging(false) }}
-        onDrop={handleDrop}
-      >
-        <UploadCloud className="mx-auto h-12 w-12 text-muted-foreground mb-4" />
-        <h2 className="text-lg font-semibold mb-2">Drop files here to upload</h2>
-        <p className="text-sm text-muted-foreground mb-4">Or click to select files from your computer</p>
-        <label>
-          <Button variant="outline" className="cursor-pointer" asChild>
-            <span>Select Files</span>
-          </Button>
-          <input type="file" multiple className="hidden" onChange={handleFileSelect} />
-        </label>
-      </div>
+      {mode === null ? (
+        <p role="status" className="flex min-h-11 items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> {MSG.uploadLoadingChoices}
+        </p>
+      ) : (
+        <UploadModePicker value={mode} onChange={setChoice} />
+      )}
+      {(mode === "whole" || mode === "spread") && <PoolFreeSpace pool={pool} />}
+      {mode === "spread" && <CustomFolderPicker value={customFolderId} onChange={setCustomFolderId} />}
+
+      {mode === null ? null : mode === "manual" ? (
+        <div
+          className={`border-2 border-dashed rounded-xl p-12 text-center transition-colors ${
+            isDragging ? 'border-primary bg-primary/10' : 'border-border bg-card hover:bg-muted'
+          }`}
+          onDragOver={(e) => { e.preventDefault(); setIsDragging(true) }}
+          onDragLeave={(e) => { e.preventDefault(); setIsDragging(false) }}
+          onDrop={handleDrop}
+        >
+          <UploadCloud className="mx-auto h-12 w-12 text-muted-foreground mb-4" />
+          <h2 className="text-lg font-semibold mb-2">{MSG.uploadDropManual}</h2>
+          <p className="text-sm text-muted-foreground mb-4">{MSG.uploadDropManualHint}</p>
+          <label>
+            <Button variant="outline" className="cursor-pointer" asChild>
+              <span>{MSG.uploadSelectFiles}</span>
+            </Button>
+            <input type="file" multiple className="hidden" onChange={handleFileSelect} />
+          </label>
+        </div>
+      ) : (
+        <AutoUploadPanel
+          mode={mode}
+          customFolderId={mode === "spread" ? customFolderId : undefined}
+          onStart={addPlannedUploads}
+          onRefused={() => void refetchPool()}
+        />
+      )}
 
       {uploads.length > 0 && (
         <div className="bg-card border border-border rounded-xl overflow-hidden">
-          <div className="flex items-center justify-between p-4 border-b border-border bg-muted">
-            <h2 className="font-semibold">Uploads ({uploads.length})</h2>
-            <Button variant="secondary" size="sm" onClick={copyAllImageLinks}>
-              <Copy className="h-4 w-4 mr-2" /> Copy all image links
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2 p-4 border-b border-border bg-muted">
+            <h2 className="font-semibold">{MSG.uploadListTitle(uploads.length)}</h2>
+            {unfinished.length > 0 && (
+              <div className="flex min-w-40 flex-1 items-center gap-2 text-xs text-muted-foreground">
+                <Progress value={overall} className="h-1.5" aria-label={MSG.uploadOverall(overall)} />
+                <span className="shrink-0" aria-hidden>{MSG.uploadOverall(overall)}</span>
+                {/* Screen readers hear 10 % steps, not every chunk. */}
+                <span className="sr-only" aria-live="polite">{MSG.uploadOverall(Math.floor(overall / 10) * 10)}</span>
+              </div>
+            )}
+            <div className="flex gap-2">
+              {unfinished.length > 0 && (
+                <Button variant="ghost" size="sm" onClick={cancelAll}>
+                  <XCircle className="h-4 w-4 mr-2" aria-hidden /> {MSG.uploadCancelAll}
+                </Button>
+              )}
+              <Button variant="secondary" size="sm" onClick={copyAllImageLinks}>
+                <Copy className="h-4 w-4 mr-2" /> {MSG.uploadCopyImageLinks}
+              </Button>
+            </div>
           </div>
-          <div className="divide-y divide-border">
-            {uploads.map((upload) => (
-              <UploadRow 
-                key={upload.id} 
-                upload={upload} 
-                onUpdateTitle={(title) => updateTitle(upload.id, title)}
-                onRetry={() => retryUpload(upload.id)}
-                onCancel={() => cancelUpload(upload.id)}
-              />
-            ))}
-          </div>
+          <UploadList uploads={uploads} onUpdateTitle={updateTitle} onRetry={retryUpload} onCancel={cancelUpload} />
         </div>
       )}
-    </div>
-  )
-}
-
-function UploadRow({ 
-  upload, 
-  onUpdateTitle, 
-  onRetry, 
-  onCancel 
-}: { 
-  upload: UploadState
-  onUpdateTitle: (title: string) => void
-  onRetry: () => void
-  onCancel: () => void 
-}) {
-  const [localTitle, setLocalTitle] = React.useState(upload.title)
-  const isImage = upload.file.type.startsWith('image/')
-  // One preview URL per file, released when the row unmounts (creating it during render leaks memory).
-  const [previewUrl, setPreviewUrl] = React.useState<string | null>(null)
-  React.useEffect(() => {
-    if (!isImage) return
-    const url = URL.createObjectURL(upload.file)
-    setPreviewUrl(url)
-    return () => URL.revokeObjectURL(url)
-  }, [upload.file, isImage])
-
-  const copyToClipboard = async (text: string, label: string) => {
-    await copyText(text, `${label} copied`)
-  }
-
-  const copyRawLink = async (url: string) => {
-    await copyText(url, RAW_LINK_COPIED)
-  }
-
-  const handleDelete = async () => {
-    if (!confirm(`Are you sure you want to delete ${localTitle}?`)) return
-    if (upload.status === 'success' && upload.fileId) {
-      try {
-        await api.del<unknown>(API.file(upload.fileId))
-        toast.success("File deleted")
-      } catch (err) {
-        toast.error(errorMessage(err))
-      }
-    }
-    onCancel()
-  }
-
-  return (
-    <div className="flex items-center gap-4 p-4 hover:bg-muted/50">
-      <div className="w-12 h-12 flex-shrink-0 bg-muted rounded-md flex items-center justify-center overflow-hidden">
-        {isImage && previewUrl ? (
-          <img src={previewUrl} alt="preview" className="w-full h-full object-cover" />
-        ) : (
-          <UploadCloud className="h-6 w-6 text-muted-foreground" />
-        )}
-      </div>
-      
-      <div className="flex-1 min-w-0 flex flex-col gap-1">
-        <Input 
-          value={localTitle} 
-          onChange={e => setLocalTitle(e.target.value)} 
-          onBlur={async () => {
-            onUpdateTitle(localTitle)
-            if (upload.status === 'success' && upload.fileId) {
-               try {
-                 await api.patch<unknown>(API.file(upload.fileId), { title: localTitle })
-               } catch (err) {
-                 toast.error(errorMessage(err))
-               }
-            }
-          }}
-          className="h-8 text-sm font-medium border-transparent hover:border-border focus:border-primary bg-transparent"
-        />
-        <div className="flex items-center gap-4 text-xs text-muted-foreground">
-          <span>{(upload.file.size / 1024 / 1024).toFixed(2)} MB</span>
-          {upload.status === 'uploading' && (
-            <div className="flex-1 flex items-center gap-2">
-              <Progress value={upload.progress} className="h-1.5" />
-              <span>{Math.round(upload.progress)}%</span>
-            </div>
-          )}
-          {upload.status === 'error' && <span className="text-danger flex items-center gap-1"><XCircle className="h-3 w-3"/> {upload.error}</span>}
-          {upload.status === 'success' && <span className="text-success flex items-center gap-1"><CheckCircle2 className="h-3 w-3"/> Done</span>}
-        </div>
-      </div>
-
-      <div className="flex items-center gap-1">
-        {upload.status === 'error' && (
-          <Button variant="ghost" size="icon" onClick={onRetry} title="Retry">
-            <RotateCcw className="h-4 w-4" />
-          </Button>
-        )}
-        
-        <Button 
-          variant="ghost" 
-          size="icon" 
-          disabled={!upload.link} 
-          onClick={() => upload.link && copyToClipboard(upload.link, 'Link')}
-          title="Copy Link"
-        >
-          <Link2 className="h-4 w-4" />
-        </Button>
-        
-        {upload.file.type.startsWith('image/') && (
-          <Button 
-            variant="ghost" 
-            size="icon" 
-            disabled={!upload.imageLink} 
-            onClick={() => upload.imageLink && copyToClipboard(upload.imageLink, 'Image link')}
-            title="Copy Image Link"
-          >
-            <ImageIcon className="h-4 w-4" />
-          </Button>
-        )}
-        
-        <Button
-          variant="ghost"
-          size="icon"
-          disabled={!upload.rawLink}
-          onClick={() => upload.rawLink && copyRawLink(upload.rawLink)}
-          title="Copy raw link"
-        >
-          <FileDown className="h-4 w-4" />
-        </Button>
-        
-        <Button variant="ghost" size="icon" onClick={handleDelete} className="text-danger hover:text-danger hover:bg-danger/10" title="Delete">
-          <Trash2 className="h-4 w-4" />
-        </Button>
-      </div>
     </div>
   )
 }

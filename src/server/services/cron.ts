@@ -7,6 +7,7 @@ import { performIncrementalSync } from '@/server/sync'
 import { log } from '@/server/log'
 import { purgeExpiredStore } from '@/server/ttl-cache'
 import { deliverDue } from '@/server/services/webhooks'
+import { purgeExpiredReservations } from '@/server/services/placement'
 
 const DAY_MS = 86_400_000
 export const RETENTION = { requestLogDays: 30, eventDays: 90, deliveryDays: 7, uploadDays: 7 }
@@ -81,6 +82,13 @@ export async function purgeExpired() {
     .where(and(inArray(uploadSessions.state, ['complete', 'failed', 'expired']), lt(uploadSessions.createdAt, new Date(now - RETENTION.uploadDays * DAY_MS))))
     .returning({ id: uploadSessions.id })
   const { cacheEntries, rateLimits } = await purgeExpiredStore()
+  let reservations = 0
+  try {
+    reservations = await purgeExpiredReservations()
+  } catch (err) {
+    // Why: expired reservations are already ignored by placement; a failure here must not fail the daily purge.
+    log.error('Upload reservation cleanup failed', { err: err instanceof Error ? err.message : String(err) })
+  }
   const webhooks = await retryDueWebhooks(CLEANUP_WEBHOOK_BUDGET_MS)
   return {
     requestLogs: logs.length,
@@ -89,6 +97,7 @@ export async function purgeExpired() {
     uploads: uploads.length,
     cacheEntries,
     rateLimits,
+    reservations,
     webhooks,
     at: new Date(now).toISOString(),
   }

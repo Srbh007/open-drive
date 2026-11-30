@@ -11,7 +11,7 @@ import { ancestorsOf, MAX_FOLDER_DEPTH } from '@/server/folder-scope'
 import { queryRows } from '@/server/db/rows'
 import { PageQuerySchema, pageOffset } from '@/server/api/pagination'
 import { paged } from '@/server/api/response'
-import type { FileItem } from '@/lib/types'
+import type { FileItem, LocatedFileItem } from '@/lib/types'
 
 export const ItemsQuerySchema = PageQuerySchema.extend({
   parent: z.string().uuid().optional(),
@@ -182,7 +182,55 @@ export async function searchFiles(user: UserRow, q: z.infer<typeof SearchQuerySc
     base.orderBy(desc(files.isFolder), desc(files.modifiedAt)).limit(q.limit).offset(pageOffset(q)),
     db.select({ count: sql<number>`count(*)::int` }).from(files).leftJoin(annotations, eq(annotations.fileId, files.id)).where(where),
   ])
-  return paged(await toFileItems(rows.map((r) => r.file)), { page: q.page, limit: q.limit, total: count })
+  return paged(await toLocatedItems(rows.map((r) => r.file), await userScope(user)), { page: q.page, limit: q.limit, total: count })
+}
+
+type ChainRow = { driveId: string; startPid: string; id: string; name: string; depth: number }
+
+/**
+ * Index rows → LocatedFileItem (Drive label + parent folder path) for a whole page in one recursive query over the
+ * distinct (Drive, parent) pairs, never one ancestor query per row. Like folderPath, someone with only folder grants
+ * on a Drive sees the path from their outermost granted folder down — names above it are never revealed.
+ */
+export async function toLocatedItems(rows: FileRow[], scope: UserScope): Promise<LocatedFileItem[]> {
+  if (rows.length === 0) return []
+  const pairs = new Map<string, { driveId: string; pid: string }>()
+  for (const r of rows) if (r.parentProviderId) pairs.set(`${r.driveAccountId}:${r.parentProviderId}`, { driveId: r.driveAccountId, pid: r.parentProviderId })
+  const driveIds = [...new Set(rows.map((r) => r.driveAccountId))]
+  const [chains, drives] = await Promise.all([
+    pairs.size === 0 ? Promise.resolve<ChainRow[]>([]) : queryRows<ChainRow>(sql`
+      WITH RECURSIVE start(drive_id, pid) AS (VALUES ${sql.join([...pairs.values()].map((p) => sql`(${p.driveId}::uuid, ${p.pid}::text)`), sql`, `)}),
+      up AS (
+        SELECT s.drive_id, s.pid AS start_pid, f.id, f.name, f.parent_provider_id, 1 AS depth
+          FROM start s
+          JOIN files f ON f.drive_account_id = s.drive_id AND f.provider_file_id = s.pid AND f.is_folder AND NOT f.trashed
+        UNION ALL
+        SELECT up.drive_id, up.start_pid, f.id, f.name, f.parent_provider_id, up.depth + 1
+          FROM up
+          JOIN files f ON f.drive_account_id = up.drive_id AND f.provider_file_id = up.parent_provider_id AND f.is_folder AND NOT f.trashed
+         WHERE up.depth < ${MAX_FOLDER_DEPTH}
+      )
+      SELECT drive_id::text AS "driveId", start_pid AS "startPid", id::text AS id, name, depth FROM up
+    `),
+    db.select({ id: driveAccounts.id, label: driveAccounts.label }).from(driveAccounts).where(inArray(driveAccounts.id, driveIds)),
+  ])
+  const labels = new Map(drives.map((d) => [d.id, d.label]))
+  const byStart = new Map<string, ChainRow[]>()
+  for (const c of chains) {
+    const key = `${c.driveId}:${c.startPid}`
+    byStart.set(key, [...(byStart.get(key) ?? []), c])
+  }
+  const granted = new Set(scope.folders.map((g) => g.folderId))
+  return rows.map((row) => {
+    // Top-level folder first; depth 1 is the direct parent.
+    let chain = (row.parentProviderId ? (byStart.get(`${row.driveAccountId}:${row.parentProviderId}`) ?? []) : []).sort((a, b) => b.depth - a.depth)
+    const parentId = chain.find((c) => c.depth === 1)?.id ?? null
+    if (!scope.all && !scope.drives.has(row.driveAccountId)) {
+      const start = chain.findIndex((c) => granted.has(c.id))
+      chain = start >= 0 ? chain.slice(start) : []
+    }
+    return { ...toItem(row, parentId), driveLabel: labels.get(row.driveAccountId) ?? '', path: '/' + chain.map((c) => c.name).join('/') }
+  })
 }
 
 export async function listFavorites(user: UserRow, q: z.infer<typeof PageQuerySchema>) {

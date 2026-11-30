@@ -84,6 +84,14 @@ None in the browser. Fonts are system fonts (Segoe UI Variable on Windows) with 
 | File bytes for the viewer | browser HTTP cache (URL has file version + user id) | 10 min (`private, max-age=600`) | new Drive version → new URL |
 | Viewer code (PDF.js, Word, Excel, code) | browser, loaded when idle if the folder has such files | until new build | deploy |
 | App shell | Service worker | until new version | SW cache name bump |
+| Drive quota `quota:<driveId>` (used/total for upload placement) | memory + Postgres `cache_entries` | 60 s | expiry; a finished upload bumps it; Google about refresh rewrites it |
+| Round-robin pointer `rr:<userId>` (last Drive used) | Postgres `cache_entries` only (never memory, so all servers agree; written inside the reservation transaction) | 30 days | next plan overwrites it; rollback of a failed plan restores it |
+
+## OD-137 smart storage
+- `client-zip` is loaded on demand (dynamic import on the first "Download as ZIP"), so it is not in the explorer's first-load JS.
+- The upload list is virtualised (only visible rows render), so a 5000-file project stays smooth.
+- Queries (folder items, drives, storage pool) are refreshed once when the whole upload queue finishes, not per file.
+- A plan costs one transaction plus at most one Google quota call per Drive (60 s cache); folders are created once each, parents first.
 
 ## Bandwidth note
 

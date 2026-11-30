@@ -13,6 +13,7 @@ import { COMMAND_ITEMS, NEW_MENU, SHARE_MENU } from "./command-items"
 import type { CommandId } from "./commands"
 import { useExplorer } from "./explorer-context"
 import { VIEW_LABELS } from "./views/layout"
+import { selectedFolderZip, ZipMenuItem } from "@/components/custom-folders/ZipMenuItem"
 
 const ITEM_MENU: (CommandId | "share" | "-")[] = ["open", "preview", "download", "-", "cut", "copy", "rename", "share", "delete", "-", "editInGoogle", "socialSetup", "-", "properties"]
 const SORT_LABELS: Record<SortKey, string> = { name: "Name", modifiedAt: "Date modified", type: "Type", size: "Size" }
@@ -43,9 +44,12 @@ function Sub({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 function ItemMenu() {
+  // "Download as ZIP" sits after Download and shows only for one selected folder (OD-137 D7).
+  const zip = selectedFolderZip(useExplorer().selected)
   return ITEM_MENU.map((entry, i) => {
     if (entry === "-") return <DropdownMenuSeparator key={i} />
     if (entry === "share") return <Sub key={i} label="Share">{SHARE_MENU.map((id) => <Entry key={id} id={id} />)}</Sub>
+    if (entry === "download" && zip) return <React.Fragment key={entry}><Entry id={entry} /><ZipMenuItem target={zip} /></React.Fragment>
     return <Entry key={entry} id={entry} />
   })
 }

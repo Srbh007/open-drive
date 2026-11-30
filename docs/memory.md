@@ -4,6 +4,11 @@ Newest entries on top. Add a line the same day you learn something.
 
 ## Decisions
 
+- 2026-11-30 · OD-137 D1 · Two upload modes: a custom folder spreads each file over any Drive (merged view), a project keeps all its files on one Drive and downloads as a ZIP · by: owner
+- 2026-11-30 · OD-137 D2 · Round robin per person (pointer in Postgres `rr:<userId>`, 30 days); no safety margin, a file fits when free space ≥ its size · by: owner
+- 2026-11-30 · OD-137 D3 · Everyone with whole-Drive write may use automatic uploads (not owner-only); each Drive has a per-Drive "take automatic uploads" switch (`in_pool`) · by: owner
+- 2026-11-30 · OD-137 D4 · Custom folders never adopt an existing folder: each Drive part is a new folder, so a person's own same-name folder is never pulled in · why: nothing existing changes meaning · by: owner
+
 - 2026-11-24 · OD-136 D1 · Not doing: per-IP sign-up limit, per-link password-guess cap, "/d download link needs edit rights", "API responses no-store" · why: personal app, small group · by: owner
 - 2026-11-24 · OD-136 D2 · No email verification; Google sign-in is the trusted way in, email + password is a small convenience login; people set or change their own password in Settings · by: owner
 - 2026-11-24 · OD-136 D3 · Files stay in Google Drive; the app is an installable web app and cannot appear in Windows File Explorer like OneDrive (Windows allows that only for native sync apps); parked: Google Drive for desktop or a WebDAV endpoint later · by: owner
@@ -40,6 +45,10 @@ Newest entries on top. Add a line the same day you learn something.
 - 2026-11-09 · Docs moved to the SOP file set; old PRD/ARCHITECTURE/DESIGN/RULES/IMPLEMENTATION_PLAN/PROMPTS removed (in git history) · by: CTO
 
 ## Known issues and gotchas
+
+- 2026-11-30 · A function that runs inside `db.transaction` but calls code using the global `db` takes a second connection; with the 5-connection pool several such uploads deadlock · fix: keep only `tx` inside the transaction (placement reservation and release do) (OD-137)
+- 2026-11-30 · Disk full on C: stopped the parallel builders and the production build/Lighthouse run · fix: free disk space before the build team starts; build + Lighthouse for OD-137 still pending (OD-137)
+- 2026-11-30 · `openapi.test.ts` maps every `{param}` except token/filename/userId to `[id]`, so `DELETE /api/v1/uploads/plan/{placementId}` (folder `[placementId]`) is not in openapi.json; documented in architecture.md · fix when the test is changed (OD-137)
 
 - 2026-11-24 · Signed-in pages painted 2.4–3 s late (LCP render delay): a `<Suspense fallback>` around the shell in the force-dynamic portal layout made React stream the skeleton first and reveal the real page through its throttled `$RC` script · fix: no Suspense boundary around the shell; /team server-prefetches teams + users; settings reads the prefetched me/drives · checked: curl HTML holds the real content; mobile LCP 0.5–1.1 s, CLS 0 (OD-136 Phase F)
 - Gotcha · `dynamic(..., { ssr: false })` is not allowed in a server component (Next 15): keep it in a small client wrapper file (e.g. `team/team-table-slot.tsx`)

@@ -4,8 +4,9 @@ import * as React from "react"
 import { API } from "@/lib/api-routes"
 import { driveColor } from "@/lib/drive-color"
 import { formatBytes, formatDate } from "@/lib/format"
+import { MSG } from "@/lib/messages"
 import { cn } from "@/lib/utils"
-import type { DriveSummary, FileItem } from "@/lib/types"
+import type { DriveSummary, FileItem, LocatedFileItem } from "@/lib/types"
 import { isTempId } from "../optimistic"
 import { FileTypeIcon } from "../icons/FileTypeIcon"
 import { fileKind, typeLabel } from "../icons/file-kind"
@@ -90,6 +91,25 @@ function sizeText(item: FileItem): string {
   return item.isFolder || item.mimeType.startsWith("application/vnd.google-apps.") ? "" : formatBytes(item.size)
 }
 
+/** Search results and custom-folder files say where they really live (OD-137 D1, D8). */
+function isLocated(item: FileItem): item is LocatedFileItem {
+  return "driveLabel" in item && typeof item.driveLabel === "string"
+}
+
+function whereText(item: FileItem): string | undefined {
+  return isLocated(item) ? MSG.searchResultWhere(item.driveLabel, item.path || "/") : undefined
+}
+
+/** Small Drive badge (colour dot + label); the colour always appears with its label (design.md §5). */
+function DriveBadge({ item, drive }: { item: LocatedFileItem; drive: DriveSummary | undefined }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+      {drive && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: driveColor(drive.color) }} aria-hidden />}
+      <span className="truncate">{MSG.inDrive(item.driveLabel)}</span>
+    </span>
+  )
+}
+
 function CellBody(props: CellProps) {
   const { item, layout, drive } = props
   if (layout.kind === "tile") {
@@ -99,7 +119,7 @@ function CellBody(props: CellProps) {
         <div className="flex min-w-0 flex-1 flex-col leading-5">
           <Name {...props} className="truncate text-foreground" />
           <span className="truncate text-xs text-muted-foreground">{typeLabel(item.mimeType, item.name, item.isFolder)}</span>
-          {!item.isFolder && layout.cellH > 60 && <span className="truncate text-xs text-muted-foreground">{sizeText(item)}</span>}
+          {isLocated(item) ? <DriveBadge item={item} drive={drive} /> : !item.isFolder && layout.cellH > 60 && <span className="truncate text-xs text-muted-foreground">{sizeText(item)}</span>}
         </div>
       </div>
     )
@@ -120,6 +140,7 @@ function CellBody(props: CellProps) {
       <div className="flex h-full items-center gap-2 px-1.5">
         <ItemThumb item={item} size={16} thumb="s" />
         <Name {...props} className="truncate text-foreground" />
+        {isLocated(item) && <span className="ml-auto max-w-[45%] shrink-0"><DriveBadge item={item} drive={drive} /></span>}
       </div>
     )
   }
@@ -150,6 +171,7 @@ export const ItemCell = React.memo(function ItemCell(props: CellProps) {
       data-item-id={item.id}
       aria-selected={selected}
       aria-label={item.name}
+      title={whereText(item)}
       tabIndex={focused ? 0 : -1}
       data-cut={isCut}
       aria-busy={pending || undefined}

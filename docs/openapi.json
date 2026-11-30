@@ -1901,6 +1901,959 @@
           }
         }
       }
+    },
+    "/api/v1/storage/pool": {
+      "get": {
+        "operationId": "getStoragePool",
+        "summary": "Drives that take automatic uploads",
+        "description": "Active Drives with inPool = true on which the caller has whole-Drive write (folder-only grants never take automatic uploads). Free space = quota (cached 60 s) minus active upload reservations. nextDriveId is the next round-robin Drive with free space, or null.",
+        "x-role": "any approved user",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pool",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "drives",
+                        "largestFreeBytes",
+                        "nextDriveId"
+                      ],
+                      "properties": {
+                        "drives": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PoolDrive"
+                          }
+                        },
+                        "largestFreeBytes": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "nextDriveId": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          }
+        }
+      }
+    },
+    "/api/v1/uploads/plan": {
+      "post": {
+        "operationId": "planUpload",
+        "summary": "Choose a Drive and folder for each file and reserve the space",
+        "description": "mode \"whole\": all files on one Drive (a project; with targetFolderId on that folder's Drive, else a single existing top-level project folder keeps its Drive, else round robin); real folders are created. mode \"spread\": each file takes its own Drive by round robin inside the custom folder customFolderId; directories become custom subfolders. Space is reserved for 24 hours; it is released as files finish (placementId on the direct/complete call) or given back with DELETE /api/v1/uploads/plan/{placementId}. Limits: 5000 files, 500 distinct folders, depth 64. Errors: 400 bad or duplicate path, too many or too deep folders, wrong mode fields, or a project name that exists on several Drives; 404 unknown custom or target folder; 409 no Drive is set to take automatic uploads; 422 too big for any one Drive.",
+        "x-role": "any approved user",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "mode",
+                  "files"
+                ],
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "spread",
+                      "whole"
+                    ]
+                  },
+                  "customFolderId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Required for spread, not allowed for whole"
+                  },
+                  "targetFolderId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "whole only: an existing folder to upload into (needs write)"
+                  },
+                  "files": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 5000,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "path",
+                        "size"
+                      ],
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1024,
+                          "description": "Relative path including the file name, \"/\" separated"
+                        },
+                        "size": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Plan made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "placementId",
+                        "mode",
+                        "totalBytes",
+                        "assignments"
+                      ],
+                      "properties": {
+                        "placementId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "mode": {
+                          "enum": [
+                            "spread",
+                            "whole"
+                          ]
+                        },
+                        "totalBytes": {
+                          "type": "integer"
+                        },
+                        "assignments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "path",
+                              "driveAccountId",
+                              "driveLabel",
+                              "folderId"
+                            ],
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "driveAccountId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "driveLabel": {
+                                "type": "string"
+                              },
+                              "folderId": {
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "uuid"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "files.id of the parent folder; null = Drive root"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/custom-folders": {
+      "get": {
+        "operationId": "listCustomFolders",
+        "summary": "Top-level custom folders",
+        "description": "The caller's own; the owner role sees everyone's.",
+        "x-role": "any approved user",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CustomFolder"
+                      }
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createCustomFolder",
+        "summary": "Create a custom folder",
+        "description": "Creates the record only; part folders in Google are made on the first upload to each Drive. With parentId it is a subfolder owned by the parent's creator. 409 when the same name already exists in that place.",
+        "x-role": "any approved user",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CustomFolder"
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/v1/custom-folders/{id}": {
+      "get": {
+        "operationId": "getCustomFolder",
+        "summary": "A custom folder with its subfolders and breadcrumbs",
+        "description": "Visible to the person who created it, or the owner role; anyone else gets 404.",
+        "x-role": "any approved user",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "folder",
+                        "subfolders",
+                        "crumbs"
+                      ],
+                      "properties": {
+                        "folder": {
+                          "$ref": "#/components/schemas/CustomFolder"
+                        },
+                        "subfolders": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/CustomFolder"
+                          }
+                        },
+                        "crumbs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "description": "Root to this folder"
+                        }
+                      }
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "renameCustomFolder",
+        "summary": "Rename a custom folder",
+        "description": "Also renames each part folder in Google (best effort; a Google failure does not undo the rename). Visible to the person who created it, or the owner role; anyone else gets 404.",
+        "x-role": "any approved user",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Renamed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CustomFolder"
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteCustomFolder",
+        "summary": "Remove a custom folder",
+        "description": "Deletes the record and its whole subtree (parent_id cascades); every file stays in its Drive, only the grouping is forgotten.",
+        "x-role": "any approved user",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      }
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/v1/custom-folders/{id}/items": {
+      "get": {
+        "operationId": "listCustomFolderItems",
+        "summary": "Files of a custom folder from every Drive, merged",
+        "description": "Files only (subfolders are custom subfolders); filtered by the caller's access; not trashed.",
+        "x-role": "any approved user",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "name",
+                "modifiedAt",
+                "size",
+                "type"
+              ],
+              "default": "name"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "asc"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of files",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "description": "A file item as in folder listings, plus driveLabel and path (parent folder path in its Drive)",
+                        "additionalProperties": true
+                      }
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/PageMeta"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/v1/custom-folders/{id}/manifest": {
+      "get": {
+        "operationId": "getCustomFolderManifest",
+        "summary": "ZIP manifest of a custom folder tree",
+        "description": "Every file with its path inside the ZIP. Google Docs/Sheets/Slides get exportExt docx/xlsx/pptx (drawings png); other Google-native types are skipped. Names are made safe for Windows and clashes numbered before paging, so they are unique across pages. Depth up to 64. File bytes come from GET /api/v1/files/{fileId}/content. Visible to the person who created it, or the owner role; anyone else gets 404.",
+        "x-role": "any approved user",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 1000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ManifestEntry"
+                      }
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/PageMeta"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/v1/folders/{id}/manifest": {
+      "get": {
+        "operationId": "getFolderManifest",
+        "summary": "ZIP manifest of a folder (recursive)",
+        "description": "Every file with its path inside the ZIP. Google Docs/Sheets/Slides get exportExt docx/xlsx/pptx (drawings png); other Google-native types are skipped. Names are made safe for Windows and clashes numbered before paging, so they are unique across pages. Depth up to 64. File bytes come from GET /api/v1/files/{fileId}/content. Needs read access to the folder; paths are relative to it (the UI adds the folder name).",
+        "x-role": "any approved user",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 1000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error",
+                    "meta"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ManifestEntry"
+                      }
+                    },
+                    "error": {
+                      "type": "null"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/PageMeta"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/v1/uploads/plan/{placementId}": {
+      "delete": {
+        "summary": "Release the space still held by an upload plan (cancel, choose again, or all files done)",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-role": "any approved user",
+        "parameters": [
+          {
+            "name": "placementId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Released; `released` = reservation rows removed (0 when nothing was left)"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2290,6 +3243,120 @@
             "items": {
               "$ref": "#/components/schemas/TeamPerson"
             }
+          }
+        }
+      },
+      "CustomFolder": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "parentId",
+          "createdAt",
+          "driveCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parentId": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "driveCount": {
+            "type": "integer",
+            "description": "Drives that hold a part of this folder"
+          },
+          "createdByName": {
+            "type": "string",
+            "description": "Shown to the owner, who sees everyone's custom folders"
+          }
+        }
+      },
+      "ManifestEntry": {
+        "type": "object",
+        "required": [
+          "fileId",
+          "path",
+          "size",
+          "mimeType",
+          "exportExt"
+        ],
+        "properties": {
+          "fileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path inside the ZIP, \"/\" separated, safe on Windows/macOS/Linux; clashes get \" (n)\""
+          },
+          "size": {
+            "type": "integer"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "exportExt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "docx/xlsx/pptx (png for drawings) for Google-native files, else null"
+          }
+        }
+      },
+      "PoolDrive": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "color",
+          "freeBytes",
+          "totalBytes",
+          "inPool"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "freeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "total - used - active reservations; null = unlimited"
+          },
+          "totalBytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "inPool": {
+            "const": true
           }
         }
       }

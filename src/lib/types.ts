@@ -7,7 +7,7 @@ export type SortKey = "name" | "modifiedAt" | "type" | "size";
 
 export type SortDir = "asc" | "desc";
 
-export type DriveSummary = { id: string; email: string; label: string; color: string /* token such as "drive-3"; render via driveColor() */; status: string; quotaUsed: number; quotaTotal: number | null; lastSyncedAt: string | null; syncStatus: string | null; access: "drive" | "folders" /* folders = only granted folders inside it (prd F24) */; canEdit: boolean /* false for viewers, Drives without can-edit, or Drives needing reconnect */; };
+export type DriveSummary = { id: string; email: string; label: string; color: string /* token such as "drive-3"; render via driveColor() */; status: string; quotaUsed: number; quotaTotal: number | null; lastSyncedAt: string | null; syncStatus: string | null; access: "drive" | "folders" /* folders = only granted folders inside it (prd F24) */; canEdit: boolean /* false for viewers, Drives without can-edit, or Drives needing reconnect */; inPool: boolean /* OD-137: used for automatic upload placement */; };
 
 export type FileItem = {
   id: string;
@@ -58,3 +58,19 @@ export type WebhookRow = { id: string; url: string; events: WebhookEvent[]; fold
 export type WebhookCreated = { webhook: WebhookRow; secret: string };
 
 export type WebhookDelivery = { id: string; state: "pending" | "delivered" | "failed"; attempts: number; lastStatus: number | null; lastError: string | null; createdAt: string; deliveredAt: string | null };
+
+// ---------- OD-137 smart storage (docs/spec-od137-smart-storage.md) ----------
+/** A Drive in the caller's automatic-upload pool; freeBytes = total − used − held by uploads in flight (null = unlimited). */
+export type PoolDrive = { id: string; label: string; color: string; freeBytes: number | null; totalBytes: number | null; inPool: boolean; };
+export type StoragePool = { drives: PoolDrive[]; largestFreeBytes: number | null; nextDriveId: string | null; };
+/** "spread" = each file to its own Drive (custom folders); "whole" = the whole upload to one Drive (projects). */
+export type UploadMode = "spread" | "whole";
+export type UploadPlanFile = { path: string /* relative path incl. file name, "/" separated */; size: number; };
+export type UploadAssignment = { path: string; driveAccountId: string; driveLabel: string; folderId: string | null /* parent folder (files.id); null = Drive root */; };
+export type UploadPlan = { placementId: string; mode: UploadMode; totalBytes: number; assignments: UploadAssignment[]; };
+export type CustomFolder = { id: string; name: string; parentId: string | null; createdAt: string; driveCount: number; createdByName?: string /* shown to the owner, who sees everyone's custom folders */; };
+export type CustomFolderDetail = { folder: CustomFolder; subfolders: CustomFolder[]; crumbs: { id: string; name: string }[]; };
+/** A file in a merged custom-folder listing or a search result: where it really lives. */
+export type LocatedFileItem = FileItem & { driveLabel: string; path: string /* "/Projects/Site" style folder path in its Drive */; };
+/** One file of a folder tree, for "Download as ZIP"; exportExt is set for Google Docs/Sheets/Slides (saved as Office files). */
+export type ManifestEntry = { fileId: string; path: string /* inside the ZIP, "/" separated */; size: number; mimeType: string; exportExt: string | null; };

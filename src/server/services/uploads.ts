@@ -16,6 +16,8 @@ import { writeAudit } from '@/server/audit'
 import { createShareLink } from '@/server/services/share-links'
 import { toFileItems } from '@/server/services/items'
 import { toApiFiles } from '@/server/services/api-files'
+import { releaseReservation } from '@/server/services/placement'
+import { log } from '@/server/log'
 
 /** 4 MiB: a multiple of Google's 256 KiB chunk unit and under Vercel's 4.5 MB body limit. */
 export const RELAY_CHUNK_BYTES = 4 * 1024 * 1024
@@ -69,6 +71,8 @@ export const DirectCompleteSchema = z.object({
   // The id Google returned to the browser at the end of the upload; the file is re-read from Google.
   providerFileId: z.string().regex(/^[A-Za-z0-9_-]{10,200}$/),
   title: z.string().trim().max(500).optional(),
+  // OD-137: the upload plan this file belongs to; its reserved space is released once the file is indexed.
+  placementId: z.string().uuid().optional(),
 })
 
 /** True when the user can write somewhere in this Drive: whole-Drive edit rights or an edit grant on one of its folders. */
@@ -91,6 +95,14 @@ export async function completeDirect(user: UserRow, body: z.infer<typeof DirectC
   else await assertDriveAccess(user, body.driveAccountId, 'write')
   const row = await indexDriveFile(body.driveAccountId, body.providerFileId, body.title, google)
   await writeAudit('upload', row.id, user.id)
+  if (body.placementId) {
+    try {
+      await releaseReservation(user, body.placementId, body.driveAccountId, row.size) // what Google reports, not what the browser claims
+    } catch (err) {
+      // Why: the file is already in Google and indexed; a stuck reservation only expires later, so never fail the upload.
+      log.warn('Releasing upload reservation failed', { placementId: body.placementId, err: err instanceof Error ? err.message : String(err) })
+    }
+  }
   const link = await createShareLink(user, { fileId: row.id })
   const image = row.mimeType.startsWith('image/') ? await createShareLink(user, { fileId: row.id, kind: 'image' }) : null
   const raw = await createShareLink(user, { fileId: row.id, kind: 'raw' })
