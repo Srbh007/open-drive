@@ -102,3 +102,8 @@ None in the browser. Fonts are system fonts (Segoe UI Variable on Windows) with 
 - /team prefetches `["teams"]` and `["admin-users"]` on the server (owner/admin only); TeamTable stays a client-only chunk. First Load JS: /team 155 kB, /settings 207 kB (over 200 kB, open), /drive 245 kB.
 - Open: Drive folder and search pages (/drive/<id>) fetch items on the client — LCP 2.4–4.0 s on throttled mobile; server prefetch of the first page of items is the next step.
 - postcss pinned ≥ 8.5.18 via `pnpm.overrides` (build-time advisories).
+
+### OD-137 Lighthouse follow-ups (30 Nov 2026)
+- `/upload` prefetches the storage pool on the server (`["storage-pool"]`, client staleTime 60 s = server quota cache) so the free-space line and the mode choice are in the first HTML; real-throttled LCP 1.8–2.2 s.
+- `/custom/<id>` prefetches folder detail + first page of files; the address bar reads the detail from the cache without creating a query (an empty query blocked render-time hydration → header appeared after hydration → CLS 0.164). Now CLS 0, LCP 1.7–1.9 s.
+- Remaining: Total Blocking Time 0.5–1.4 s on a 4× slowed CPU from the shared portal layout JavaScript (all signed-in pages); first-load JS /custom 251 kB, /upload ~219 kB, /settings 210 kB (budget 200 kB for non-explorer pages).

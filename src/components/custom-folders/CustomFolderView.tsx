@@ -14,7 +14,7 @@ import { ItemsView } from "@/components/explorer/views/ItemsView"
 import { API } from "@/lib/api-routes"
 import { ApiError, errorMessage } from "@/lib/api-client"
 import { MSG } from "@/lib/messages"
-import type { CustomFolderDetail, FileItem } from "@/lib/types"
+import type { CustomFolderDetail, DriveSummary, FileItem } from "@/lib/types"
 import { CustomFolderNameDialog, RemoveCustomFolderDialog } from "./CustomFolderDialogs"
 import { useCustomFolder, useCustomFolderItems, useCustomFolderMutations } from "./use-custom-folders"
 import { ZipButton } from "./ZipMenuItem"
@@ -89,6 +89,49 @@ function useViewer(files: readonly FileItem[]) {
   return { index, open: (f: FileItem) => setViewerId(f.id), setIndex: (i: number) => setViewerId(files[i]?.id ?? null), close: () => setViewerId(null) }
 }
 
+type FilesAreaProps = {
+  source: ReturnType<typeof useCustomFolderItems>
+  items: FileItem[]
+  drives: DriveSummary[]
+  label: string
+  onOpen: (file: FileItem) => void
+}
+
+/** The files list, or a same-size loading placeholder / empty message. */
+function FilesArea({ source, items, drives, label, onOpen }: FilesAreaProps) {
+  const error = source.isError ? (source.error instanceof ApiError ? errorMessage(source.error) : MSG.folderError) : null
+  // No empty role=grid (a11y: a grid needs rows) and no layout jump: the loading placeholder, the empty message and the
+  // list all fill the same flex-1 area. Driven by data only, so the server and first client render match.
+  const isEmpty = !source.isError && source.data?.pages[0]?.meta.total === 0
+  let body: React.ReactNode
+  if (!source.data && !source.isError) {
+    body = <div className="min-h-0 flex-1" aria-busy="true"><span className="sr-only">{MSG.loading}</span></div>
+  } else if (isEmpty) {
+    body = (
+      <div className="flex min-h-0 flex-1 items-start justify-center">
+        <p className="py-16 text-center text-muted-foreground">{MSG.customFolderEmpty}</p>
+      </div>
+    )
+  } else {
+    body = (
+      <ItemsView
+        items={items}
+        drives={drives}
+        label={label}
+        isLoading={source.isLoading}
+        error={error}
+        onRetry={() => void source.refetch()}
+        hasNextPage={source.hasNextPage}
+        isFetchingNextPage={source.isFetchingNextPage}
+        fetchNextPage={() => void source.fetchNextPage()}
+        onOpen={onOpen}
+        empty={<p className="py-16 text-center text-muted-foreground">{MSG.customFolderEmpty}</p>}
+      />
+    )
+  }
+  return body
+}
+
 export function CustomFolderView({ id }: { id: string }) {
   const detail = useCustomFolder(id)
   const sort = useExplorerStore((s) => s.sort)
@@ -104,7 +147,6 @@ export function CustomFolderView({ id }: { id: string }) {
   if (detail.isError) {
     return <p role="alert" className="p-6 text-muted-foreground">{errorMessage(detail.error)}</p>
   }
-  const error = source.isError ? (source.error instanceof ApiError ? errorMessage(source.error) : MSG.folderError) : null
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {detail.data && (
@@ -117,19 +159,7 @@ export function CustomFolderView({ id }: { id: string }) {
         </div>
       )}
       {detail.data && <div className="pt-2"><Subfolders detail={detail.data} /></div>}
-      <ItemsView
-        items={items}
-        drives={drives}
-        label={detail.data?.folder.name ?? MSG.customFolders}
-        isLoading={source.isLoading}
-        error={error}
-        onRetry={() => void source.refetch()}
-        hasNextPage={source.hasNextPage}
-        isFetchingNextPage={source.isFetchingNextPage}
-        fetchNextPage={() => void source.fetchNextPage()}
-        onOpen={viewer.open}
-        empty={<p className="py-16 text-center text-muted-foreground">{MSG.customFolderEmpty}</p>}
-      />
+      <FilesArea source={source} items={items} drives={drives} label={detail.data?.folder.name ?? MSG.customFolders} onOpen={viewer.open} />
       <StatusBar total={source.data?.pages[0]?.meta.total ?? 0} selected={selected} />
       {detail.data && <FolderDialogs detail={detail.data} open={dialog} onOpen={setDialog} />}
       {viewer.index >= 0 && (

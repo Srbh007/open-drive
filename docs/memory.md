@@ -46,6 +46,9 @@ Newest entries on top. Add a line the same day you learn something.
 
 ## Known issues and gotchas
 
+- 2026-11-30 · /custom/<id> CLS 0.164: `use-place` called `useQuery({ enabled:false })` for the folder detail, creating an empty cache entry before the page's HydrationBoundary; TanStack only hydrates NEW queries during render (existing ones in an effect), so the header appeared after hydration · fix: read with `qc.getQueryData` via `useSyncExternalStore`, subscribed through `notifyManager.batchCalls` · checked: Lighthouse CLS 0
+- Gotcha · never create a placeholder query (enabled:false) for data a page prefetches into a HydrationBoundary below it
+
 - 2026-11-30 · A function that runs inside `db.transaction` but calls code using the global `db` takes a second connection; with the 5-connection pool several such uploads deadlock · fix: keep only `tx` inside the transaction (placement reservation and release do) (OD-137)
 - 2026-11-30 · Disk full on C: stopped the parallel builders and the production build/Lighthouse run · fix: free disk space before the build team starts; build + Lighthouse for OD-137 still pending (OD-137)
 - 2026-11-30 · `openapi.test.ts` maps every `{param}` except token/filename/userId to `[id]`, so `DELETE /api/v1/uploads/plan/{placementId}` (folder `[placementId]`) is not in openapi.json; documented in architecture.md · fix when the test is changed (OD-137)

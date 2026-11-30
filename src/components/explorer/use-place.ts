@@ -1,7 +1,7 @@
 // Purpose: where the user is — explorer location plus the human crumbs for the address bar (This PC › Drive › folders).
 import * as React from "react"
 import { usePathname, useSearchParams } from "next/navigation"
-import { useQuery } from "@tanstack/react-query"
+import { notifyManager, useQueryClient } from "@tanstack/react-query"
 import { customFolderKeys } from "@/components/custom-folders/keys"
 import { MSG } from "@/lib/messages"
 import type { CustomFolderDetail } from "@/lib/types"
@@ -36,13 +36,19 @@ export type Place = {
 }
 
 /**
- * /custom/<id>: the custom folder's path from the cached details (the page loads them), never fetched from here.
+ * /custom/<id>: the custom folder's path from the cached details (the page loads them), never fetched or created here.
  * Without them only "Custom folders" shows — never the id — so server and first client render match.
  */
 function useCustomCrumbs(pathname: string): PlaceCrumb[] | null {
   const parts = pathname.split("/").filter(Boolean)
   const id = parts[0] === "custom" && parts[1] ? parts[1] : ""
-  const { data } = useQuery<CustomFolderDetail>({ queryKey: customFolderKeys.detail(id), enabled: false })
+  // Reads the cache without creating a query: an empty query made here (the address bar renders before the page)
+  // would make the page's HydrationBoundary defer its prefetched details to an effect, so the header would appear
+  // only after hydration (layout shift).
+  const qc = useQueryClient()
+  const read = React.useCallback(() => (id ? qc.getQueryData<CustomFolderDetail>(customFolderKeys.detail(id)) : undefined), [qc, id])
+  const subscribe = React.useCallback((onChange: () => void) => qc.getQueryCache().subscribe(notifyManager.batchCalls(onChange)) /* batched: hydration-time events never re-render mid-render */, [qc])
+  const data = React.useSyncExternalStore(subscribe, read, read)
   return React.useMemo(() => {
     if (!id) return null
     const crumbs: PlaceCrumb[] = [{ key: "custom", label: MSG.customFolders, href: "/custom" }]
