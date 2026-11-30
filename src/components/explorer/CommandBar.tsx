@@ -1,5 +1,5 @@
 "use client"
-// Purpose: the command bar — New ▾ · Cut Copy Paste Rename Share ▾ Delete | Sort ▾ | View ▾ | … ▾ | Details.
+// Purpose: the command bar — New ▾ · Sync (OD-138) · Cut Copy Paste Rename Share ▾ Delete | Sort ▾ | View ▾ | … ▾ | Details.
 // ≤ 1024 px the clipboard/share/delete buttons collapse into "…" (design.md §4).
 import * as React from "react"
 import { useTheme } from "next-themes"
@@ -13,6 +13,7 @@ import { useExplorer } from "./explorer-context"
 import { useExplorerStore, VIEW_MODES } from "./store"
 import { useFolderChain } from "./use-explorer-data"
 import { selectedFolderZip, ZipMenuItem } from "@/components/custom-folders/ZipMenuItem"
+import { SyncButton } from "@/components/sync/SyncButton"
 import { VIEW_LABELS } from "./views/layout"
 
 const MENU_CLASS = "w-60 shadow-menu"
@@ -124,6 +125,7 @@ export function CommandBar() {
       <Menu label="New" icon={<Plus className="h-4 w-4" aria-hidden />}>
         <CommandMenuItems ids={NEW_MENU} />
       </Menu>
+      <SyncButton />
       <span className="mx-1 h-6 w-px shrink-0 bg-border" aria-hidden />
       <div className="hidden items-center gap-0.5 min-[1025px]:flex">
         {CLIPBOARD_BUTTONS.map((id) => <CommandButton key={id} id={id} iconOnly />)}

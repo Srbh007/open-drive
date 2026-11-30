@@ -1,24 +1,34 @@
 "use client"
-// Purpose: Upload files / Upload folder / drag-and-drop into the open folder, with a small progress tray.
+// Purpose: Upload files / Upload folder / drag-and-drop into the open folder, on the portal-wide upload queue
+// (OD-138), so explorer uploads keep running across pages and show in the UploadDock.
 import * as React from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { X } from "lucide-react"
 import { errorMessage } from "@/lib/api-client"
-import { MSG } from "@/lib/messages"
-import { useResumableUpload, type UploadState } from "@/lib/use-resumable-upload"
+import { useUploads } from "@/components/upload/UploadsProvider"
 import { createFolderTree, planFolderUpload } from "./upload-folder"
 import { queryKeys } from "./use-explorer-data"
 
 export function useExplorerUploads(driveId: string | null, folderId: string | null) {
   const qc = useQueryClient()
-  const { uploads, addUploads, cancelUpload } = useResumableUpload(driveId ?? "", folderId ?? undefined)
+  const { uploads, addUploadsTo, cancelUpload } = useUploads()
+  // Files go to the Drive/folder open when they were added; navigating away mid-queue never redirects them.
+  const addUploads = React.useCallback(
+    (files: File[], targetFolderId?: string) => {
+      if (!driveId || files.length === 0) return
+      addUploadsTo(driveId, files, targetFolderId ?? folderId ?? undefined)
+    },
+    [addUploadsTo, driveId, folderId],
+  )
   const filesInput = React.useRef<HTMLInputElement>(null)
   const folderInput = React.useRef<HTMLInputElement>(null)
   const done = uploads.filter((u) => u.status === "success").length
 
+  // The queue is shared and outlives this view: refresh only when a file finishes while this folder is open, not on mount.
+  const seenDone = React.useRef(done)
   React.useEffect(() => {
-    if (done > 0 && driveId) void qc.invalidateQueries({ queryKey: queryKeys.itemsOfDrive(driveId) })
+    if (done > seenDone.current && driveId) void qc.invalidateQueries({ queryKey: queryKeys.itemsOfDrive(driveId) })
+    seenDone.current = done
   }, [done, driveId, qc])
 
   const pick = React.useCallback((kind: "files" | "folder") => (kind === "files" ? filesInput : folderInput).current?.click(), [])
@@ -53,32 +63,4 @@ export function useExplorerUploads(driveId: string | null, folderId: string | nu
     </>
   )
   return { uploads, addUploads, cancelUpload, pick, inputs }
-}
-
-export function UploadTray({ uploads, onCancel }: { uploads: UploadState[]; onCancel: (id: string) => void }) {
-  const active = uploads.filter((u) => u.status !== "success")
-  const finished = uploads.length - active.length
-  if (active.length === 0) return null
-  return (
-    <div role="status" className="fixed bottom-8 right-4 z-30 w-72 rounded-lg border border-border bg-popover p-2 shadow-menu">
-      <div className="px-1 pb-1 text-xs text-muted-foreground">{finished > 0 ? MSG.uploadDone(finished) : "Uploading"} · {active.length} left</div>
-      <ul className="od-scroll max-h-48 overflow-y-auto">
-        {active.map((u) => (
-          <li key={u.id} className="flex items-center gap-2 px-1 py-1 text-sm">
-            <div className="min-w-0 flex-1">
-              <div className="truncate">{u.file.name}</div>
-              {u.status === "error" ? (
-                <div className="truncate text-xs text-danger">{u.error}</div>
-              ) : (
-                <div className="mt-1 h-1 overflow-hidden rounded-full bg-border"><div className="h-full bg-primary" style={{ width: `${u.progress}%` }} /></div>
-              )}
-            </div>
-            <button type="button" className="od-toolbar-btn od-focus h-6 px-1" aria-label={`Cancel ${u.file.name}`} onClick={() => onCancel(u.id)}>
-              <X className="h-3.5 w-3.5" aria-hidden />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
 }

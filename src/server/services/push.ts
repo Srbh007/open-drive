@@ -1,7 +1,7 @@
 // Purpose: Google Drive push notifications (changes.watch) so direct Drive edits sync within ~1 minute (prd F21).
 import 'server-only'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { eq, lt } from 'drizzle-orm'
+import { and, eq, lt } from 'drizzle-orm'
 import { env } from '@/env'
 import { db } from '@/server/db'
 import { driveAccounts, driveWatchChannels, syncState } from '@/server/db/schema'
@@ -44,27 +44,47 @@ async function openChannel(driveAccountId: string, pageToken: string): Promise<v
   if (old) await stopChannel(driveAccountId, old.channelId, old.resourceId)
 }
 
-/** Cron: every active, fully scanned Drive gets a channel; channels expiring within a day are replaced. */
-export async function renewWatchChannels() {
-  if (!env.NEXT_PUBLIC_APP_URL.startsWith('https://')) return { renewed: 0, skipped: 'Push needs a public HTTPS URL' }
-  const rows = await db
+type ChannelRow = { id: string; pageToken: string | null; expiresAt: Date | null }
+
+function channelRows(driveAccountId?: string) {
+  return db
     .select({ id: driveAccounts.id, pageToken: syncState.pageToken, expiresAt: driveWatchChannels.expiresAt })
     .from(driveAccounts)
     .innerJoin(syncState, eq(syncState.driveAccountId, driveAccounts.id))
     .leftJoin(driveWatchChannels, eq(driveWatchChannels.driveAccountId, driveAccounts.id))
-    .where(eq(driveAccounts.status, 'active'))
+    .where(driveAccountId ? and(eq(driveAccounts.status, 'active'), eq(driveAccounts.id, driveAccountId)) : eq(driveAccounts.status, 'active'))
+}
+
+/** Opens (or renews) one Drive's channel when it is fully scanned and has none or one expiring within a day. Never throws. */
+async function renewOne(row: ChannelRow): Promise<'renewed' | 'skipped' | 'failed'> {
+  if (!row.pageToken) return 'skipped' // initial scan still running
+  if (row.expiresAt && row.expiresAt.getTime() - Date.now() > RENEW_BEFORE_MS) return 'skipped'
+  try {
+    await openChannel(row.id, row.pageToken)
+    return 'renewed'
+  } catch (err) {
+    log.error('Opening push channel failed', { driveId: row.id, err: err instanceof Error ? err.message : String(err) })
+    return 'failed'
+  }
+}
+
+/** One Drive, right after its first scan (OD-138): same rules as the daily renewal. */
+export async function ensureWatchChannel(driveAccountId: string): Promise<'renewed' | 'skipped' | 'failed'> {
+  if (!env.NEXT_PUBLIC_APP_URL.startsWith('https://')) return 'skipped'
+  const [row] = await channelRows(driveAccountId).limit(1)
+  return row ? renewOne(row) : 'skipped'
+}
+
+/** Cron: every active, fully scanned Drive gets a channel; channels expiring within a day are replaced. */
+export async function renewWatchChannels() {
+  if (!env.NEXT_PUBLIC_APP_URL.startsWith('https://')) return { renewed: 0, skipped: 'Push needs a public HTTPS URL' }
+  const rows = await channelRows()
   let renewed = 0
   let failed = 0
   for (const row of rows) {
-    if (!row.pageToken) continue // initial scan still running
-    if (row.expiresAt && row.expiresAt.getTime() - Date.now() > RENEW_BEFORE_MS) continue
-    try {
-      await openChannel(row.id, row.pageToken)
-      renewed++
-    } catch (err) {
-      failed++
-      log.error('Opening push channel failed', { driveId: row.id, err: err instanceof Error ? err.message : String(err) })
-    }
+    const result = await renewOne(row)
+    if (result === 'renewed') renewed++
+    if (result === 'failed') failed++
   }
   await db.delete(driveWatchChannels).where(lt(driveWatchChannels.expiresAt, new Date()))
   return { renewed, failed }

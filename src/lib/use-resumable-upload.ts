@@ -1,6 +1,7 @@
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { api } from '@/lib/api-client'
 import { API } from '@/lib/api-routes'
+import { MSG } from '@/lib/messages'
 
 export type UploadState = {
   id: string
@@ -44,8 +45,24 @@ function isAbort(err: unknown) {
 /** A chunk error retrying cannot fix (a 4xx other than 408/429). */
 class FatalUploadError extends Error {}
 
-async function uploadChunk(url: string, chunk: ChunkInfo, totalSize: number, signal: AbortSignal): Promise<Response> {
+/** The browser is offline: the file waits and continues on the 'online' event instead of burning its retries. */
+class OfflineError extends Error {}
+
+const FIRST_CHUNK_NETWORK_RETRIES = 3
+const FIRST_CHUNK_RETRY_MS = 300
+
+function isOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false
+}
+
+/**
+ * `isFirst`: the first chunk of a new Google session. A network TypeError there while online almost always means Google
+ * refused the browser's origin (CORS), which retrying cannot fix — so it fails fast with a clear message (OD-138 S4).
+ * Offline is different: any chunk then waits for the connection instead.
+ */
+async function uploadChunk(url: string, chunk: ChunkInfo, totalSize: number, signal: AbortSignal, isFirst = false): Promise<Response> {
   let delay = 1000
+  let networkFailures = 0
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       const res = await fetch(url, {
@@ -60,6 +77,13 @@ async function uploadChunk(url: string, chunk: ChunkInfo, totalSize: number, sig
       }
     } catch (err) {
       if (isAbort(err) || err instanceof FatalUploadError) throw err
+      if (err instanceof TypeError && isOffline()) throw new OfflineError(MSG.uploadOffline)
+      if (isFirst && err instanceof TypeError) {
+        networkFailures++
+        if (networkFailures > FIRST_CHUNK_NETWORK_RETRIES) throw new FatalUploadError(MSG.uploadGoogleRefused)
+        await sleep(FIRST_CHUNK_RETRY_MS)
+        continue
+      }
     }
     await sleep(delay)
     delay *= 2
@@ -104,6 +128,7 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
   const queue = useRef<string[]>([])
   const abortControllers = useRef(new Map<string, AbortController>())
   const doneIds = useRef(new Set<string>())
+  const waitingOnline = useRef(new Set<string>())
   // OD-137: queued/running upload ids per plan; at 0 the plan's held space is freed (O(1) per settled file).
   const placements = useRef(new Map<string, Set<string>>())
   const target = useRef({ driveAccountId, folderId })
@@ -124,6 +149,7 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
 
       try {
         let url = sessionUrls.current.get(id)
+        const isFresh = !url
         if (!url) {
           const data = await api.post<{ sessionUrl: string }>(API.uploadDirect, {
             driveAccountId: itemDrive,
@@ -136,10 +162,12 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
           sessionUrls.current.set(id, url)
         }
 
-        let { next: startByte, id: providerFileId } = await getUploadedBytes(url, file.size, controller.signal)
+        // A new session has nothing stored yet, so only a resumed one asks Google where to continue (empty files still ask: that call finishes them).
+        let { next: startByte, id: providerFileId } = isFresh && file.size > 0 ? { next: 0, id: null as string | null } : await getUploadedBytes(url, file.size, controller.signal)
         while (startByte < file.size) {
           const endByte = Math.min(startByte + CHUNK_SIZE, file.size)
-          const res = await uploadChunk(url, { start: startByte, end: endByte, blob: file.slice(startByte, endByte) }, file.size, controller.signal)
+          const isFirst = isFresh && startByte === 0
+          const res = await uploadChunk(url, { start: startByte, end: endByte, blob: file.slice(startByte, endByte) }, file.size, controller.signal, isFirst)
           startByte = endByte
           patch(id, { progress: (startByte / file.size) * 100 })
           if (res.ok) {
@@ -168,7 +196,11 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
         })
       } catch (err) {
         if (isAbort(err)) patch(id, { status: 'paused' })
-        else patch(id, { status: 'error', error: err instanceof Error ? err.message : 'Upload failed' })
+        else {
+          // Offline: shown as an error (so Retry works) and retried by itself when the connection is back.
+          if (err instanceof OfflineError) waitingOnline.current.add(id)
+          patch(id, { status: 'error', error: err instanceof Error ? err.message : 'Upload failed' })
+        }
       } finally {
         abortControllers.current.delete(id)
       }
@@ -195,7 +227,8 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
       const placementId = items.current.get(id)?.placementId
       void runOne(id).finally(() => {
         activeUploads.current.delete(id)
-        settle(id, placementId)
+        // A file waiting for the connection still needs its plan's held space.
+        if (!waitingOnline.current.has(id)) settle(id, placementId)
         pump()
       })
     }
@@ -225,6 +258,14 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
     [enqueue],
   )
 
+  /** Files to a Drive named by the caller (the shared queue in UploadsProvider has no Drive of its own). */
+  const addUploadsTo = useCallback(
+    (driveAccountId: string, files: File[], folderId?: string) => {
+      enqueue(files.map((file) => ({ item: { file, driveAccountId, folderId } })))
+    },
+    [enqueue],
+  )
+
   /** OD-137: each file goes to the Drive and folder the upload plan chose for it. */
   const addPlannedUploads = useCallback(
     (planned: PlannedUpload[]) => {
@@ -243,6 +284,7 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
     (id: string) => {
       const item = items.current.get(id)
       if (!item) return
+      waitingOnline.current.delete(id)
       // Still holding space for this plan (other files pending): count this file again.
       if (item.placementId) placements.current.get(item.placementId)?.add(id)
       patch(id, { status: 'pending', error: undefined })
@@ -253,6 +295,7 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
   )
 
   const cancelUpload = useCallback((id: string) => {
+    waitingOnline.current.delete(id)
     const placementId = items.current.get(id)?.placementId
     queue.current = queue.current.filter((qid) => qid !== id)
     abortControllers.current.get(id)?.abort()
@@ -267,6 +310,7 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
     queue.current = []
     for (const id of [...items.current.keys()]) {
       if (doneIds.current.has(id)) continue
+      waitingOnline.current.delete(id)
       settle(id, items.current.get(id)?.placementId)
       abortControllers.current.get(id)?.abort()
       items.current.delete(id)
@@ -274,6 +318,17 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
     }
     setUploads((prev) => prev.filter((u) => doneIds.current.has(u.id)))
   }, [settle])
+
+  // Files paused by a lost connection continue on their own when it comes back.
+  useEffect(() => {
+    const resume = () => {
+      const ids = [...waitingOnline.current]
+      waitingOnline.current.clear()
+      for (const id of ids) retryUpload(id)
+    }
+    window.addEventListener('online', resume)
+    return () => window.removeEventListener('online', resume)
+  }, [retryUpload])
 
   const updateTitle = useCallback(
     (id: string, title: string) => {
@@ -284,5 +339,5 @@ export function useResumableUpload(driveAccountId: string, folderId?: string) {
     [patch],
   )
 
-  return { uploads, addUploads, addPlannedUploads, retryUpload, cancelUpload, cancelAll, updateTitle }
+  return { uploads, addUploads, addUploadsTo, addPlannedUploads, retryUpload, cancelUpload, cancelAll, updateTitle }
 }

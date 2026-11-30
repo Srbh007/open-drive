@@ -34,8 +34,80 @@ export function useMe() {
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.get<CurrentUser>(API.me), staleTime: 5 * 60_000 })
 }
 
+/**
+ * OD-138 polling of the Drive list: every 5 s for a minute after "Sync" is pressed and for the first minute of a scan,
+ * then every 15 s; it stops when no Drive's sync state changed for 10 minutes (a stuck scan must not poll forever)
+ * and starts again on the next Sync click or when the window gets focus.
+ */
+export const SYNC_POLL_MS = 5_000
+export const SYNC_SLOW_POLL_MS = 15_000
+export const SYNC_WATCH_MS = 60_000
+export const SYNC_STALL_MS = 10 * 60_000
+const sync = { watchUntil: 0, syncingSince: null as number | null, lastChangeAt: 0, signature: "", lastFocusAt: 0 }
+
+/** Called by the Sync button: keep polling for a minute even before the server reports a scan. */
+export function watchSync(): void {
+  sync.watchUntil = Date.now() + SYNC_WATCH_MS
+  sync.lastChangeAt = Date.now()
+}
+
+/** Remembers when any Drive's sync state last changed (the stall timer). */
+function noteSyncState(drives: DriveSummary[]): void {
+  const signature = drives.map((d) => `${d.id}:${d.isSyncing ? 1 : 0}:${d.syncStatus ?? ""}:${d.syncUpdatedAt ?? ""}`).join(",")
+  if (signature !== sync.signature) {
+    sync.signature = signature
+    sync.lastChangeAt = Date.now()
+  }
+}
+
+function syncPollInterval(drives: DriveSummary[] | undefined): number | false {
+  const now = Date.now()
+  if (now < sync.watchUntil) return SYNC_POLL_MS
+  if (!drives?.some((d) => d.isSyncing)) {
+    sync.syncingSince = null
+    return false
+  }
+  sync.syncingSince ??= now
+  // Server-prefetched (hydrated) data never passes queryFn, so note it here too; a no-op when nothing changed.
+  noteSyncState(drives)
+  if (now - sync.lastChangeAt > SYNC_STALL_MS) return false
+  return now - sync.syncingSince < SYNC_WATCH_MS ? SYNC_POLL_MS : SYNC_SLOW_POLL_MS
+}
+
+/** Window focus restarts a stalled poll; every user of the Drives listens, so one focus is handled once (1 s guard). */
+function resumeSyncOnFocus(qc: QueryClient): void {
+  const now = Date.now()
+  if (now - sync.lastFocusAt < 1000) return
+  sync.lastFocusAt = now
+  sync.lastChangeAt = now
+  if (qc.getQueryData<DriveSummary[]>(queryKeys.drives)?.some((d) => d.isSyncing)) void qc.invalidateQueries({ queryKey: queryKeys.drives })
+}
+
+function useResumeSyncOnFocus(qc: QueryClient): void {
+  React.useEffect(() => {
+    const onFocus = () => resumeSyncOnFocus(qc)
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [qc])
+}
+
 export function useDrives() {
-  return useQuery({ queryKey: queryKeys.drives, queryFn: () => api.get<DriveSummary[]>(API.drives), staleTime: 60_000 })
+  const qc = useQueryClient()
+  useResumeSyncOnFocus(qc)
+  return useQuery({
+    queryKey: queryKeys.drives,
+    queryFn: async () => {
+      const before = qc.getQueryData<DriveSummary[]>(queryKeys.drives)
+      const drives = await api.get<DriveSummary[]>(API.drives)
+      noteSyncState(drives)
+      // A Drive that just finished scanning has new files: refresh folder lists and Home so they show without a reload.
+      const finished = drives.some((d) => !d.isSyncing && before?.some((b) => b.id === d.id && b.isSyncing))
+      if (finished) for (const key of [["items"], ["dashboard"]]) void qc.invalidateQueries({ queryKey: key })
+      return drives
+    },
+    staleTime: 60_000,
+    refetchInterval: (query) => syncPollInterval(query.state.data),
+  })
 }
 
 /** Folders seen in a listing are cached as file details so the address bar can build the path without extra calls. */

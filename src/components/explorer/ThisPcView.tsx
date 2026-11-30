@@ -1,5 +1,6 @@
 "use client"
-// Purpose: "This PC" — every visible Drive as a disk tile with label, account and storage bar.
+// Purpose: "This PC" — every visible Drive as a disk tile with label, account, storage bar and "Scanning…" while it syncs,
+// plus the Sync button (OD-138).
 import Link from "next/link"
 import { driveColor } from "@/lib/drive-color"
 import { formatBytes } from "@/lib/format"
@@ -10,6 +11,7 @@ import { DiskIcon } from "./icons/FileTypeIcon"
 import { locationHref } from "./location"
 import { storageLevel } from "./NavTree"
 import { StatusBar } from "./StatusBar"
+import { SyncButton } from "@/components/sync/SyncButton"
 
 const TONE_CLASS = { normal: "bg-primary", warning: "bg-warning", danger: "bg-danger" } as const
 
@@ -23,6 +25,7 @@ export function DiskTile({ drive }: { drive: DriveSummary }) {
         <div className="flex items-center gap-1.5">
           <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: driveColor(drive.color) }} aria-hidden />
           <span className="truncate text-foreground">{drive.label}</span>
+          {drive.isSyncing && <span role="status" className="ml-auto shrink-0 rounded-sm bg-muted px-1.5 text-xs text-muted-foreground">{MSG.syncStatusScanning}</span>}
         </div>
         <div className="truncate text-xs text-muted-foreground">{drive.status === "reconnect" ? "Needs reconnect" : drive.email}</div>
         {drive.access === "folders" ? (
@@ -44,7 +47,11 @@ export function ThisPcView({ drives, isLoading = false }: { drives: readonly Dri
   return (
     <>
       <div className="od-scroll min-h-0 flex-1 overflow-y-auto p-4">
-        <h2 className="mb-2 text-sm font-semibold text-muted-foreground">{isLoading ? "Drives" : `Drives (${drives.length})`}</h2>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-muted-foreground">{isLoading ? "Drives" : `Drives (${drives.length})`}</h2>
+          {/* This PC has no command bar, so the Sync button sits here (OD-138). */}
+          <SyncButton />
+        </div>
         {isLoading ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-2" aria-busy="true" aria-label="Loading Drives">
             {[0, 1, 2].map((i) => <div key={i} className="h-20 animate-pulse rounded-md bg-muted" />)}

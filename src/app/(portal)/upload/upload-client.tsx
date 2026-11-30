@@ -6,7 +6,7 @@ import { UploadCloud, Copy, XCircle, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useResumableUpload } from "@/lib/use-resumable-upload"
+import { useUploads } from "@/components/upload/UploadsProvider"
 import { toast } from "sonner"
 import { DriveSummary, StoragePool } from "@/lib/types"
 import { api } from "@/lib/api-client"
@@ -16,7 +16,6 @@ import { AutoUploadPanel } from "@/components/upload/AutoUploadPanel"
 import { CustomFolderPicker, PoolFreeSpace, UploadModePicker, type UploadChoice } from "@/components/upload/UploadModePicker"
 import { copyText } from "@/components/upload/UploadRow"
 import { UploadList } from "@/components/upload/UploadList"
-import { customFolderKeys } from "@/components/custom-folders/keys"
 import { STORAGE_POOL_KEY } from "@/components/upload/keys"
 
 // Matches the server's 60 s quota cache: a prefetched pool is not refetched straight after hydration.
@@ -67,25 +66,9 @@ export function UploadClient() {
     }
   }, [drives, selectedDriveId])
 
-  const { uploads, addUploads, addPlannedUploads, updateTitle, retryUpload, cancelUpload, cancelAll } = useResumableUpload(selectedDriveId || "")
-
-  // New files must appear in the Explorer, Home, Gallery and custom folders without waiting for the cache to expire.
-  const doneCount = uploads.filter((u) => u.status === 'success').length
-  const isBusy = uploads.some((u) => u.status === 'pending' || u.status === 'uploading')
-  const refreshedAt = React.useRef(0)
-  // Once per batch (when the queue empties), not once per file: a 2,000-file project would refetch 2,000 times.
-  React.useEffect(() => {
-    // Deleting a finished row lowers doneCount; follow it down so the next finished batch still refreshes.
-    refreshedAt.current = Math.min(refreshedAt.current, doneCount)
-    if (isBusy || doneCount <= refreshedAt.current) return
-    refreshedAt.current = doneCount
-    for (const key of [['items'], ['dashboard'], ['gallery'], ['links'], ['drives'], customFolderKeys.all, STORAGE_POOL_KEY]) void qc.invalidateQueries({ queryKey: key })
-  }, [isBusy, doneCount, qc])
-
+  // The queue lives in the portal layout (OD-138), so it survives leaving this page; list refreshes happen there too.
+  const { uploads, addUploadsTo, updateTitle, retryUpload, cancelUpload, cancelAll, overall } = useUploads()
   const unfinished = uploads.filter((u) => u.status !== 'success')
-  const totalSize = uploads.reduce((sum, u) => sum + u.file.size, 0)
-  const sentSize = uploads.reduce((sum, u) => sum + (u.file.size * u.progress) / 100, 0)
-  const overall = totalSize > 0 ? Math.round((sentSize / totalSize) * 100) : 0
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault()
@@ -95,7 +78,7 @@ export function UploadClient() {
       return
     }
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      addUploads(Array.from(e.dataTransfer.files))
+      addUploadsTo(selectedDriveId, Array.from(e.dataTransfer.files))
     }
   }
 
@@ -105,7 +88,7 @@ export function UploadClient() {
       return
     }
     if (e.target.files && e.target.files.length > 0) {
-      addUploads(Array.from(e.target.files))
+      addUploadsTo(selectedDriveId, Array.from(e.target.files))
     }
     e.target.value = "" // lets the same file be picked again
   }
@@ -173,7 +156,6 @@ export function UploadClient() {
         <AutoUploadPanel
           mode={mode}
           customFolderId={mode === "spread" ? customFolderId : undefined}
-          onStart={addPlannedUploads}
           onRefused={() => void refetchPool()}
         />
       )}

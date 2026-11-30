@@ -7,6 +7,7 @@ import { performIncrementalSync } from '@/server/sync'
 import { log } from '@/server/log'
 import { purgeExpiredStore } from '@/server/ttl-cache'
 import { deliverDue } from '@/server/services/webhooks'
+import { continueUnfinishedScans } from '@/server/services/sync-control'
 import { purgeExpiredReservations } from '@/server/services/placement'
 
 const DAY_MS = 86_400_000
@@ -67,7 +68,26 @@ async function retryDueWebhooks(budgetMs: number) {
   return totals
 }
 
-/** Daily retention purge, then a webhook retry pass; the purge runs first so delivery trouble cannot block it. */
+/** The cleanup route's 300 s limit minus a margin for the response; the catch-up sync gets whatever is left. */
+const CLEANUP_DEADLINE_MS = 280_000
+
+/**
+ * OD-138: the daily catch-up sync of every Drive (Hobby has no 5-minute cron). Isolated: a failure here never fails
+ * the purge, and it only runs with a useful amount of time left.
+ */
+async function catchUpSync(budgetMs: number) {
+  if (budgetMs < 30_000) return { processed: 0, failed: 0, pending: null, skipped: 'no time left' }
+  try {
+    const result = await syncAllDrives(budgetMs)
+    // Scans that did not finish today continue in fresh invocations instead of waiting a day.
+    return { ...result, continued: await continueUnfinishedScans() }
+  } catch (err) {
+    log.error('Catch-up sync during daily cleanup failed', { err: err instanceof Error ? err.message : String(err) })
+    return { processed: 0, failed: 0, pending: null, error: true }
+  }
+}
+
+/** Daily retention purge, then a webhook retry pass and a catch-up sync; the purge runs first so neither can block it. */
 export async function purgeExpired() {
   const now = Date.now()
   const logs = await db.delete(apiRequestLog).where(lt(apiRequestLog.at, new Date(now - RETENTION.requestLogDays * DAY_MS))).returning({ id: apiRequestLog.id })
@@ -90,6 +110,7 @@ export async function purgeExpired() {
     log.error('Upload reservation cleanup failed', { err: err instanceof Error ? err.message : String(err) })
   }
   const webhooks = await retryDueWebhooks(CLEANUP_WEBHOOK_BUDGET_MS)
+  const sync = await catchUpSync(CLEANUP_DEADLINE_MS - (Date.now() - now))
   return {
     requestLogs: logs.length,
     events: events.length,
@@ -99,6 +120,7 @@ export async function purgeExpired() {
     rateLimits,
     reservations,
     webhooks,
+    sync,
     at: new Date(now).toISOString(),
   }
 }

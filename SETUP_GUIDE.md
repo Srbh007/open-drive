@@ -4,13 +4,13 @@ For the developer who will deploy Open Drive. First install the packages (`INSTA
 
 **What Open Drive is:** a private website that shows every company Google Drive in one Windows-11-Explorer-style portal, plus an API (`/api/v1`) for EG Automation and public raw file links. Files always stay in Google Drive; the app keeps an index of them in Postgres.
 
-**Stack:** Next.js 15 on **Vercel** · **Supabase Postgres** (database only; no Supabase Auth or Storage) · **Google Drive API** with Google sign-in (Auth.js).
+**Stack:** Next.js 15 on **Vercel** · **Supabase Postgres** (database only; no Supabase Auth or Storage) · **Google Drive API** with Google sign-in (Auth.js). There is no Redis and no Upstash. Short-lived cache data lives in Postgres.
 
 **Read first:** `README.md` (short version of this guide). The docs in `docs/` explain everything in depth:
 
 | File | Contents |
 |---|---|
-| `prd.md` | features F1–F27 with acceptance criteria |
+| `prd.md` | features with acceptance criteria |
 | `architecture.md` | every route, table and env variable |
 | `rules.md` | coding rules |
 | `design.md` | design tokens |
@@ -24,8 +24,8 @@ For the developer who will deploy Open Drive. First install the packages (`INSTA
 
 | Item | Value |
 |---|---|
-| Owner Google account | `sharmasaurabh2604@gmail.com` (becomes owner automatically on first Google sign-in) |
-| Domain | e.g. `drive.<company-domain>`, the one you will point at Vercel |
+| Owner Google account | the address(es) that go in `OWNER_EMAILS`; the first one to sign in with Google becomes owner |
+| Domain | e.g. `open-drive.electroglobal.in`, the one you will point at Vercel |
 | Access | Supabase, Google Cloud and Vercel accounts (or invites to the company's) |
 
 Never put real secrets in the code, the zip, chat or email. They live only in Vercel environment variables and your local `.env.local`.
@@ -45,11 +45,15 @@ Never put real secrets in the code, the zip, chat or email. They live only in Ve
 1. console.cloud.google.com → new project → **APIs & Services → Library → Google Drive API → Enable**.
 2. **OAuth consent screen**:
    - User type **External**.
-   - Scopes `openid`, `email`, `profile`, `https://www.googleapis.com/auth/drive`.
-   - Then **Publish app** ("In production"). In "Testing" mode, Drive connections expire after 7 days. Google may ask for verification because of the Drive scope; start this early.
+   - App home page: `https://<domain>`.
+   - Privacy policy link: `https://<domain>/privacy`.
+   - Terms of service link: `https://<domain>/terms`.
+   - Authorized domain: your domain's top-level part (e.g. `electroglobal.in`).
+   - Scopes (all four): `openid`, `email`, `profile`, `https://www.googleapis.com/auth/drive`.
+   - Then **Publish app** ("In production"). In "Testing" mode, Drive connections expire after 7 days. Google may ask for verification because of the Drive scope; start this early. Set `CONTACT_EMAIL` so the two pages show a contact address.
 3. **Credentials → Create OAuth client ID → Web application**:
-   - Authorized JavaScript origins: `https://<domain>` (and `http://localhost:3000` for local testing).
-   - Authorized redirect URIs (all four):
+   - Authorized JavaScript origins: `https://<domain>` and `http://localhost:3000`.
+   - Authorized redirect URIs. Add **both** routes for **both** hosts (four in all). Sign-in uses the first route; connecting a Drive uses the second. If one is missing, that action fails with `redirect_uri_mismatch`.
      - `https://<domain>/api/auth/callback/google`
      - `https://<domain>/api/v1/drives/connect/callback`
      - `http://localhost:3000/api/auth/callback/google`
@@ -64,51 +68,56 @@ The fastest way:
 node scripts/setup-env.mjs
 ```
 
-It writes `.env.local` with every secret generated and lists the four account values you still have to paste in (Google ID/secret, the two Supabase URLs).
+It writes `.env.local` with every secret generated and lists the account values you still have to paste in (Google ID/secret, the two Supabase URLs, `OWNER_EMAILS`, `NEXT_PUBLIC_APP_URL`). It uses `env.example` as the template.
 
 Or generate them by hand:
 
 ```bash
 openssl rand -base64 32   # AUTH_SECRET
 openssl rand -base64 32   # ENCRYPTION_KEY (must decode to exactly 32 bytes)
-openssl rand -hex 32      # CRON_SECRET
-openssl rand -hex 32      # API_KEY_PEPPER
-openssl rand -hex 32      # DOWNLOAD_SIGNING_KEY
+openssl rand -hex 32      # CRON_SECRET (at least 16 characters)
+openssl rand -hex 32      # API_KEY_PEPPER (at least 32 characters)
+openssl rand -hex 32      # DOWNLOAD_SIGNING_KEY (at least 32 characters)
 ```
 
-### All environment variables (full list with comments in `.env.example`)
+### Environment variables
+
+The committed template is **`env.example`** (no dot at the start, so Git keeps it). Every variable has a comment there. For local work, copy it to `.env.local`. For production, paste each value into Vercel → Settings → Environment Variables.
 
 | Variable | Value |
 |---|---|
 | `AUTH_SECRET` | generated |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | from step 2 |
 | `DATABASE_URL` | Supabase transaction pooler, port 6543 |
-| `DATABASE_URL_DIRECT` | Supabase session/direct, port 5432 |
+| `DATABASE_URL_DIRECT` | Supabase session/direct, port 5432 (migrations only) |
 | `ENCRYPTION_KEY` | generated (32 bytes base64). **Never change it after go-live**: stored Google tokens become unreadable and every Drive must be reconnected. |
-| `CRON_SECRET` | generated |
-| `API_KEY_PEPPER` | generated. Changing it invalidates every API key. |
-| `DOWNLOAD_SIGNING_KEY` | generated. Changing it kills every outstanding `/d` link, which is safe since they last 24 h at most. |
-| `OWNER_EMAILS` | `sharmasaurabh2604@gmail.com` (comma-separated; these addresses become owners on first sign-in) |
-| `NEXT_PUBLIC_APP_URL` | `https://<domain>`, no trailing slash |
+| `CRON_SECRET` | generated, at least 16 characters |
+| `OWNER_EMAILS` | comma-separated owner emails. The owner signs in with Google first and becomes owner. |
+| `NEXT_PUBLIC_APP_URL` | the site's address **exactly** as people open it, e.g. `https://open-drive.electroglobal.in`. No trailing slash. If it differs, Google refuses browser uploads. |
+| `CONTACT_EMAIL` | optional; shown on `/privacy` and `/terms` |
+| `API_KEY_PEPPER` | generated, at least 32 characters. Changing it invalidates every API key. |
+| `DOWNLOAD_SIGNING_KEY` | generated, at least 32 characters. Changing it kills every outstanding `/d` link, which is safe since they last 24 h at most. |
 
-**Never set `DEMO_LOGIN` on Vercel or any server.** It only exists for the local `pnpm demo`. The code refuses it on Vercel and on any non-localhost URL anyway.
+`NODE_ENV` and `VERCEL` are set for you; don't add them. **Never set `DEMO_LOGIN` on Vercel or any server.** It only exists for the local `pnpm demo`. The code refuses it on Vercel and on any non-localhost URL anyway.
+
+After you change any variable on Vercel, **redeploy**. A running deployment keeps the old values.
 
 ## Step 4. Vercel
 
-1. Push this code to a GitHub repository (the owner's is `Srbh007/open-drive`; this zip is newer than what is on GitHub, so commit it there, e.g. on a branch, and merge to `main`), then **Vercel → Add New Project → Import** it. Framework preset: Next.js. Install command: `pnpm install`. Build command: `pnpm build`.
-2. Plan: **Pro**. The crons run every minute and functions need up to 800 s for large downloads.
-3. **Settings → Environment Variables**: every variable from step 3, for **Production** (and Preview if you use previews; ideally with a separate Supabase project).
-4. **Settings → Functions**: **Fluid compute ON**.
+1. Push this code to a GitHub repository, then **Vercel → Add New Project → Import** it. Framework preset: Next.js. Install command: `pnpm install`. Build command: `pnpm build`.
+2. **Settings → Environment Variables**: every variable from step 3, for **Production** (and Preview if you use previews; ideally with a separate Supabase project).
+3. **Region:** `bom1` (Mumbai). It is already set in `vercel.json`, so there is nothing to click. It keeps the app next to the Supabase database.
+4. **Settings → Functions**: **Fluid compute ON**. Sync, uploads planning and file downloads set `maxDuration = 300` (5 minutes), which needs it.
 5. **Firewall → Custom rule**: *If request path starts with `/d/` **or** `/r/` → **Bypass*** (skip challenges). Instagram/Meta's downloader cannot solve challenges; without this rule, posting to Instagram fails.
 6. **Domains**: add the domain and set the DNS records Vercel shows. HTTPS is automatic.
-7. Crons are read from `vercel.json`, so there's nothing to set up:
+7. **Crons.** They are read from `vercel.json`, so there's nothing to set up. There are two, both daily, so the free Hobby plan works:
 
-   | Cron | Schedule |
-   |---|---|
-   | Sync | every 5 min |
-   | Webhooks | every 1 min |
-   | Push channel renew | every 6 h |
-   | Cleanup | daily |
+   | Cron | Schedule (UTC) | What it does |
+   |---|---|---|
+   | `/api/v1/cron/cleanup` | 02:30 daily | purges old logs and expired upload reservations, then syncs every Drive (catch-up) |
+   | `/api/v1/cron/watch-renew` | 03:00 daily | renews the Google push channels |
+
+   Vercel calls them with `Authorization: Bearer <CRON_SECRET>`, so `CRON_SECRET` must be set in Vercel. The same secret lets a long scan carry on in a fresh run (see "How Drive sync works").
 
 ## Step 5. Database migrations (once, and after any schema change)
 
@@ -122,22 +131,36 @@ DATABASE_URL_DIRECT="postgres://postgres.xxxx:PASSWORD@aws-0-ap-south-1.pooler.s
 $env:DATABASE_URL_DIRECT="postgres://...:5432/postgres"; pnpm db:migrate
 ```
 
-Migrations are in `drizzle/`:
+This applies migrations `0000` to `0006`. Running it again is safe; it only applies what is missing.
 
 | Migration | Contents |
 |---|---|
 | `0000` | baseline (frozen, never edit) |
 | `0001` | search + row-level security |
 | `0002` | folder access |
+| `0003` | cache table in Postgres (replaces Upstash) |
+| `0004` | access model: owner / admin / user, teams, passwords, favorites |
+| `0005` | session version (ends old sessions of an account) |
+| `0006` | smart storage: Drive pool, custom folders, upload reservations |
 
 Later schema changes need `pnpm db:generate`, which creates a new forward migration.
 
 ## Step 6. Deploy and first sign-in
 
 1. Vercel → **Deploy** (or push to `main`).
-2. The owner opens `https://<domain>` → **Continue with Google** with `sharmasaurabh2604@gmail.com`. They are now **owner**, approved automatically, and nobody can demote, suspend or remove them.
-3. **Settings → Drives → Connect Drive**, once for every company Google account. Sign in to that account in the Google window. Each Drive appears under **This PC**, and the first scan runs in the background; big Drives take a few cron runs.
+2. The owner opens `https://<domain>` → **Continue with Google** with an address from `OWNER_EMAILS`. They are now **owner**, approved automatically, and nobody can demote, suspend or remove them.
+3. **Settings → Drives → Connect Drive**, once for every company Google account. Sign in to that account in the Google window. Each Drive appears under **This PC**, and its first scan starts by itself (see below).
 4. Team members sign in with Google (or create an account with email and password) and wait on "Waiting for approval". The owner, or the admin of their team, goes to **Team** → approve → add to a team → Drive access (Can see / Can edit) and/or **Folder access**.
+
+## How Drive sync works
+
+Open Drive keeps its index of your Drives up to date by itself. You don't need a 5-minute cron.
+
+- **First scan:** it starts the moment you connect a Drive. A big Drive takes several minutes. If the scan runs out of time, it carries on in a fresh run on its own until it is done.
+- **Live updates:** when the first scan finishes, the app opens a Google push channel for that Drive, so later changes arrive quickly.
+- **Opening Open Drive:** loading the portal or a Drive's folder list syncs any Drive that was last synced more than 2 minutes ago.
+- **Sync button:** at the top of the explorer. It syncs every Drive you can see, right now. This PC and Settings → Drives show "Scanning…", "Up to date" or "Sync failed".
+- **Daily catch-up:** the daily cleanup job syncs every Drive, even ones nobody opened.
 
 ## Step 7. Connect EG Automation (when needed)
 
@@ -156,16 +179,39 @@ Later schema changes need `pnpm db:generate`, which creates a new forward migrat
 
 ## Step 8. Go-live checklist
 
-- [ ] `pnpm verify` passes on your machine. It runs typecheck, lint, rules, 191 tests and the build.
+- [ ] `pnpm verify` passes on your machine. It runs typecheck, lint, rules, tests and the build.
+- [ ] `pnpm db:migrate` ran against production (0000–0006).
+- [ ] `NEXT_PUBLIC_APP_URL` is exactly the live address (no trailing slash), and the site was redeployed after setting it.
 - [ ] Owner signs in with Google and lands as owner. A second Google account lands on "Waiting for approval".
-- [ ] A Drive connects, and files appear within a few minutes.
+- [ ] A Drive connects, shows "Scanning…", and its files and folders appear within a few minutes.
+- [ ] The Sync button at the top works.
+- [ ] Uploading a file works, and the upload dock keeps showing progress when you move to another page.
 - [ ] Opening a photo, a PDF and a video works, and videos seek.
 - [ ] Share → Copy raw link: the link opens in a private/incognito window and returns the file itself.
 - [ ] Revoking that link on the **Links** page makes it stop working.
 - [ ] A user with only *Can see* on a Drive can't upload, rename or delete. A folder-only user sees only their folder.
-- [ ] Vercel → Crons shows sync and webhooks running without errors.
+- [ ] Vercel → Crons lists the two daily jobs.
 - [ ] The Firewall bypass for `/d/` and `/r/` is active.
 - [ ] Vercel bandwidth alert set at 500 GB/month: file downloads stream through Vercel.
+
+## Troubleshooting
+
+**Files or folders don't show**
+- A new Drive needs its first scan. Wait a few minutes, or press **Sync** at the top.
+- If it still stays empty, open Vercel → Logs and search for `Initial scan`. An error there names the cause (often an expired or revoked Google connection, see "Drive needs reconnecting").
+- Check that `CRON_SECRET` is set in Vercel and the site was redeployed after setting it. A long scan needs it to continue.
+
+**Uploads are stuck or refused**
+- Check `NEXT_PUBLIC_APP_URL`. It must match the address in the browser bar exactly: same `https`, same host, no trailing slash. If it differs, Google refuses the browser upload and you see "Google refused the upload".
+- After changing any environment variable, **redeploy**. Old deployments keep old values.
+- Check that the OAuth client lists your domain under Authorized JavaScript origins.
+
+**Drive needs reconnecting**
+- It shows "Sync failed" or a reconnect notice when Google no longer accepts the saved connection. Common causes: the OAuth consent screen is still in "Testing" (connections expire after 7 days), the Google account changed its password or removed access, or `ENCRYPTION_KEY` was changed.
+- Fix: **Settings → Drives →** the Drive → **Reconnect** and sign in to the same Google account. Files are not lost; they stay in Google Drive.
+
+**Sign-in or connect shows `redirect_uri_mismatch`**
+- One of the four redirect URIs in step 2 is missing or has a typo. Add it in Google Cloud and try again.
 
 ## Step 9. Before or soon after launch (from the latest code review and security audit)
 
@@ -178,13 +224,8 @@ These are known, documented and not blocking a first launch, but should be sched
 
 **Reliability:**
 - After a Drive reconnect, files deleted meanwhile stay in the index.
-- Cron sync ordering lets one Drive starve the others.
 - Google create/copy calls are retried after errors, which can duplicate folders.
 - Delete → Undo leaves the file's share links revoked.
-
-**Hardening:**
-- Move the CSP from `'unsafe-inline'` to nonces.
-- Add the HSTS and Referrer-Policy headers.
 
 More detail and other known issues are in `docs/memory.md` → "Known issues and gotchas".
 
@@ -194,9 +235,9 @@ More detail and other known issues are in `docs/memory.md` → "Known issues and
 - **API key usage:** Settings → API keys → Usage.
 - **Webhook failures:** Settings → Webhooks.
 - **Leaked API key:** Settings → API keys → **Rotate** (the old key stops at once).
-- **Kill every signed `/d` link at once:** change `DOWNLOAD_SIGNING_KEY`.
+- **Kill every signed `/d` link at once:** change `DOWNLOAD_SIGNING_KEY`, then redeploy.
 - **Retention** (daily cron): API request log 30 days, file events 90 days, webhook deliveries 7 days.
 - **Local development:**
-  1. `cp .env.example .env.local`, then fill it in (use a separate Supabase dev project).
+  1. `cp env.example .env.local`, then fill it in (use a separate Supabase dev project; set `NEXT_PUBLIC_APP_URL=http://localhost:3000`).
   2. Run `pnpm db:migrate`.
   3. Run `pnpm dev` → http://localhost:3000.

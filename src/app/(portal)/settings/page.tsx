@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { PoolSwitch } from "@/components/custom-folders/PoolSwitch"
+import { DriveSyncStatus } from "@/components/sync/DriveSyncStatus"
 import { toast } from "sonner"
 import { api, errorMessage } from "@/lib/api-client"
 import { API } from "@/lib/api-routes"
@@ -184,7 +185,7 @@ export default function SettingsPage() {
                       {drive.status === 'reconnect' ? (
                         <Badge variant="destructive">Reconnect</Badge>
                       ) : (
-                        <Badge variant="secondary">Active</Badge>
+                        <DriveSyncStatus drive={drive} />
                       )}
                     </TableCell>
                     <TableCell className="text-right">

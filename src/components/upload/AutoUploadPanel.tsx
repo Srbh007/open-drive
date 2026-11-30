@@ -7,18 +7,18 @@ import { errorMessage } from "@/lib/api-client"
 import { formatBytes } from "@/lib/format"
 import { MSG } from "@/lib/messages"
 import type { UploadMode, UploadPlan } from "@/lib/types"
-import type { PlannedUpload } from "@/lib/use-resumable-upload"
+import { useUploads } from "./UploadsProvider"
 import { pickedFromDrop, pickedFromInput, plannedUploads, planDrives, releasePlan, requestPlan, totalBytes, type PickedFile } from "./upload-plan"
 
 type Props = {
   mode: UploadMode
   customFolderId: string | undefined
-  onStart: (planned: PlannedUpload[]) => void
   /** Called after a refused plan so the page can refresh the free-space line. */
   onRefused: () => void
 }
 
-export function AutoUploadPanel({ mode, customFolderId, onStart, onRefused }: Props) {
+export function AutoUploadPanel({ mode, customFolderId, onRefused }: Props) {
+  const { addPlannedUploads } = useUploads()
   const [picked, setPicked] = React.useState<PickedFile[]>([])
   const [plan, setPlan] = React.useState<UploadPlan | null>(null)
   const [error, setError] = React.useState<string | null>(null)
@@ -86,7 +86,7 @@ export function AutoUploadPanel({ mode, customFolderId, onStart, onRefused }: Pr
     if (!plan) return
     const planned = plannedUploads(plan, picked)
     if (planned.length === 0) releasePlan(plan.placementId)
-    else onStart(planned)
+    else addPlannedUploads(planned)
     unstarted.current = null // the upload queue now owns the plan and frees it when its files settle
     reset()
   }

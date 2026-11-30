@@ -56,4 +56,26 @@ describe('sync', () => {
     const [state] = await db.select().from(syncState).where(eq(syncState.driveAccountId, s.driveA.id))
     expect(state.pageToken).toBe('t2')
   })
+
+  it('clears an old error as soon as it holds the lease, returns true, and a new failure sets it again', async () => {
+    await db.insert(syncState).values({ driveAccountId: s.driveA.id, pageToken: 't1', status: 'synced', error: 'old failure' })
+    vi.mocked(google.listChanges).mockImplementationOnce(async () => {
+      const [mid] = await db.select().from(syncState).where(eq(syncState.driveAccountId, s.driveA.id))
+      expect(mid.error).toBeNull() // cleared before the work starts, not only after it succeeds
+      return { newStartPageToken: 't2', changes: [] }
+    })
+    expect(await performIncrementalSync(s.driveA.id)).toBe(true)
+    vi.mocked(google.listChanges).mockRejectedValueOnce(new Error('google down'))
+    await expect(performIncrementalSync(s.driveA.id)).rejects.toThrow('google down')
+    const [state] = await db.select().from(syncState).where(eq(syncState.driveAccountId, s.driveA.id))
+    expect(state.error).toBe('google down')
+  })
+
+  it('returns false and leaves the error alone while another run holds the lease', async () => {
+    await db.insert(syncState).values({ driveAccountId: s.driveA.id, pageToken: 't1', status: 'synced', error: 'old failure', lockedUntil: new Date(Date.now() + 60_000) })
+    expect(await performIncrementalSync(s.driveA.id)).toBe(false)
+    const [state] = await db.select().from(syncState).where(eq(syncState.driveAccountId, s.driveA.id))
+    expect(state.error).toBe('old failure')
+    expect(google.listChanges).not.toHaveBeenCalled()
+  })
 })

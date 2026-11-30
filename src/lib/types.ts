@@ -7,7 +7,7 @@ export type SortKey = "name" | "modifiedAt" | "type" | "size";
 
 export type SortDir = "asc" | "desc";
 
-export type DriveSummary = { id: string; email: string; label: string; color: string /* token such as "drive-3"; render via driveColor() */; status: string; quotaUsed: number; quotaTotal: number | null; lastSyncedAt: string | null; syncStatus: string | null; access: "drive" | "folders" /* folders = only granted folders inside it (prd F24) */; canEdit: boolean /* false for viewers, Drives without can-edit, or Drives needing reconnect */; inPool: boolean /* OD-137: used for automatic upload placement */; };
+export type DriveSummary = { id: string; email: string; label: string; color: string /* token such as "drive-3"; render via driveColor() */; status: string; quotaUsed: number; quotaTotal: number | null; lastSyncedAt: string | null; syncStatus: string | null; access: "drive" | "folders" /* folders = only granted folders inside it (prd F24) */; canEdit: boolean /* false for viewers, Drives without can-edit, or Drives needing reconnect */; inPool: boolean /* OD-137: used for automatic upload placement */; isSyncing?: boolean /* OD-138: a scan or sync is running now (or the first scan has not finished) */; syncError?: boolean /* OD-138: the last sync attempt failed (sync_state.error set) */; syncUpdatedAt?: string | null /* OD-138: sync_state.updated_at (ISO) — moves on every saved scan page, so the UI can tell a long scan is still progressing */; };
 
 export type FileItem = {
   id: string;
@@ -74,3 +74,6 @@ export type CustomFolderDetail = { folder: CustomFolder; subfolders: CustomFolde
 export type LocatedFileItem = FileItem & { driveLabel: string; path: string /* "/Projects/Site" style folder path in its Drive */; };
 /** One file of a folder tree, for "Download as ZIP"; exportExt is set for Google Docs/Sheets/Slides (saved as Office files). */
 export type ManifestEntry = { fileId: string; path: string /* inside the ZIP, "/" separated */; size: number; mimeType: string; exportExt: string | null; };
+
+// ---------- OD-138 sync (docs/spec-od138-sync-uploads.md) ----------
+export type SyncRequestResult = { started: string[] /* Drive ids */; skipped: string[] /* already running or just synced */; };

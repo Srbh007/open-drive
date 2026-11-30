@@ -89,13 +89,18 @@ async function applyChanges(driveAccountId: string, startToken: string, budgetMs
   await saveState(driveAccountId, { status: 'synced', error: null })
 }
 
-async function withLease(driveAccountId: string, run: () => Promise<void>): Promise<void> {
+/** Runs `run` under the Drive's lease; false when another sync holds it and nothing ran. */
+async function withLease(driveAccountId: string, run: () => Promise<void>): Promise<boolean> {
   if (!(await acquireLease(driveAccountId))) {
     log.info('Sync already running for this Drive; skipped', { driveAccountId })
-    return
+    return false
   }
   try {
+    // Why: an old failure must not show as "Sync failed" (or stop the daily catch-up) while this run makes progress;
+    // a new failure sets it again below. Backoff counters live in sync-control and are untouched.
+    await saveState(driveAccountId, { error: null })
     await run()
+    return true
   } catch (error) {
     log.error('Sync failed', { driveAccountId, err: error instanceof Error ? error.message : String(error) })
     await saveState(driveAccountId, { error: error instanceof Error ? error.message.slice(0, 500) : 'Unknown error' })
@@ -105,13 +110,13 @@ async function withLease(driveAccountId: string, run: () => Promise<void>): Prom
   }
 }
 
-export async function performInitialScan(driveAccountId: string, timeBudgetMs = 240_000): Promise<void> {
-  await withLease(driveAccountId, () => scan(driveAccountId, timeBudgetMs))
+export async function performInitialScan(driveAccountId: string, timeBudgetMs = 240_000): Promise<boolean> {
+  return withLease(driveAccountId, () => scan(driveAccountId, timeBudgetMs))
 }
 
-/** Continues an unfinished scan first; otherwise applies Drive changes since the stored cursor. */
-export async function performIncrementalSync(driveAccountId: string, timeBudgetMs = 240_000): Promise<void> {
-  await withLease(driveAccountId, async () => {
+/** Continues an unfinished scan first; otherwise applies Drive changes since the stored cursor. False = skipped (lease held). */
+export async function performIncrementalSync(driveAccountId: string, timeBudgetMs = 240_000): Promise<boolean> {
+  return withLease(driveAccountId, async () => {
     const [state] = await db.select().from(syncState).where(eq(syncState.driveAccountId, driveAccountId)).limit(1)
     if (!state?.pageToken || state.status === 'initial') return scan(driveAccountId, timeBudgetMs)
     return applyChanges(driveAccountId, state.pageToken, timeBudgetMs)

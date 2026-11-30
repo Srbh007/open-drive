@@ -2,7 +2,7 @@
 // dashboard totals (prd F2, F9; docs/spec-v3-access.md §8). The person who connects a Drive owns it.
 import 'server-only'
 import { randomBytes, createHash } from 'node:crypto'
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/server/db'
 import { driveAccounts, files, syncState, teamMembers, teams } from '@/server/db/schema'
@@ -50,15 +50,22 @@ export async function listDrivesForUser(user: UserRow) {
   const ids = scope.all ? null : await accessibleDriveIds(user)
   if (ids && ids.length === 0) return []
   const rows = await db
-    .select(PUBLIC_COLUMNS)
+    .select({ ...PUBLIC_COLUMNS, lockedUntil: syncState.lockedUntil, syncUpdatedAt: syncState.updatedAt, hasError: sql<boolean>`${syncState.error} is not null` })
     .from(driveAccounts)
     .leftJoin(syncState, eq(syncState.driveAccountId, driveAccounts.id))
     .where(ids ? inArray(driveAccounts.id, ids) : undefined)
     .orderBy(driveAccounts.createdAt)
-  return rows.map((drive) => {
+  const now = Date.now()
+  return rows.map(({ lockedUntil, hasError, syncUpdatedAt, ...drive }) => {
     const whole = scope.all || scope.drives.has(drive.id)
     return {
       ...drive,
+      // OD-138: a sync holds the lease, or the first scan has not finished yet.
+      // A failing first scan shows as an error, not as endless "Scanning…".
+      isSyncing: (lockedUntil !== null && lockedUntil.getTime() > now) || (drive.syncStatus === 'initial' && drive.status === 'active' && hasError !== true),
+      // Bumped on every saved scan page and sync step (saveState), so the UI can show that a long scan is moving.
+      syncUpdatedAt: syncUpdatedAt ? syncUpdatedAt.toISOString() : null,
+      syncError: hasError === true, // only the flag: the stored text may hold Google details
       access: whole ? ('drive' as const) : ('folders' as const),
       quotaUsed: whole ? drive.quotaUsed : 0,
       quotaTotal: whole ? drive.quotaTotal : null,

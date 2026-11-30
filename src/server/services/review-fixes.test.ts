@@ -116,7 +116,7 @@ describe('active content never renders on our origin (finding 2)', () => {
 describe('sync lease (finding 4)', () => {
   it('skips a Drive whose sync is already running', async () => {
     await db.insert(syncState).values({ driveAccountId: s.driveA.id, pageToken: 't1', status: 'synced', lockedUntil: new Date(Date.now() + 60_000) })
-    await expect(performIncrementalSync(s.driveA.id)).resolves.toBeUndefined()
+    await expect(performIncrementalSync(s.driveA.id)).resolves.toBe(false)
     const [state] = await db.select().from(syncState).where(eq(syncState.driveAccountId, s.driveA.id))
     expect(state.pageToken).toBe('t1')
   })

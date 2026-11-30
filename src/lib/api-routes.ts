@@ -46,6 +46,8 @@ export const API = {
   mePassword: `${V1}/me/password`,
   // OD-137 smart storage
   storagePool: `${V1}/storage/pool`,
+  // OD-138 sync
+  drivesSync: `${V1}/drives/sync`,
   uploadPlan: `${V1}/uploads/plan`,
   uploadPlanCancel: (placementId: string) => `${V1}/uploads/plan/${placementId}`,
   customFolders: `${V1}/custom-folders`,

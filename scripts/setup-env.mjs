@@ -19,7 +19,9 @@ const generated = {
   DOWNLOAD_SIGNING_KEY: randomBytes(32).toString('hex'),
 }
 
-const template = readFileSync(path.join(ROOT, '.env.example'), 'utf8')
+// The committed template is env.example (the repo ignores .env*); fall back to an old local .env.example.
+const templatePath = existsSync(path.join(ROOT, 'env.example')) ? path.join(ROOT, 'env.example') : path.join(ROOT, '.env.example')
+const template = readFileSync(templatePath, 'utf8')
 const lines = template.split('\n').map((line) => {
   const match = /^([A-Z0-9_]+)=(.*)$/.exec(line)
   if (!match) return line

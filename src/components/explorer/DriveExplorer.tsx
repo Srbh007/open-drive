@@ -21,7 +21,7 @@ import { ThisPcView } from "./ThisPcView"
 import { useExplorerStore } from "./store"
 import { useExplorerCommands } from "./use-explorer-commands"
 import { isAdminRole, useDrives, useFolderItems, useMe, useSearch } from "./use-explorer-data"
-import { UploadTray, useExplorerUploads } from "./use-explorer-uploads"
+import { useExplorerUploads } from "./use-explorer-uploads"
 import { useItemShortcuts } from "./use-item-shortcuts"
 import { usePlace } from "./use-place"
 import { ItemsView } from "./views/ItemsView"
@@ -116,7 +116,6 @@ export function DriveExplorer() {
       </div>
       <StatusBar total={total} selected={selected} />
       {uploads.inputs}
-      <UploadTray uploads={uploads.uploads} onCancel={uploads.cancelUpload} />
       {viewerIndex !== null && viewerIndex >= 0 && (
         <ViewerModal
           isOpen
